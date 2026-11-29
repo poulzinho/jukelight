@@ -55,10 +55,11 @@ CodeRabbit reviews each pull request; its review is advisory, and no
 approval is required.
 
 The rules are a GitHub ruleset, kept in
-[`.github/rulesets/main.json`](.github/rulesets/main.json). If you rename a
-job in `.github/workflows/ci.yml`, rename its check in `main.json` too, or
-the required check never reports and no pull request can be merged.
-`.github/rulesets/check-main.sh` checks this in CI.
+[`.github/rulesets/main.json`](.github/rulesets/main.json). Its required
+checks must be the jobs in `.github/workflows/ci.yml`, by name.
+`.github/rulesets/check-main.sh` checks this, and the other rules, in CI; to
+run it locally you need `yq` and `jq`.
+
 Maintainers apply the file with:
 
 ```sh
@@ -67,6 +68,15 @@ gh api --method POST repos/{owner}/{repo}/rulesets --input .github/rulesets/main
 
 and update an existing ruleset with `--method PUT` on
 `repos/{owner}/{repo}/rulesets/<id>`.
+
+**Renaming a CI job:** rename its check in `main.json` in the same pull
+request. The live ruleset still requires the old name, so that pull request
+can't be merged as it is. Just before merging it, a maintainer applies its
+`main.json` with `--method PUT`; then the new name is required, and the pull
+request's checks report it. Other open pull requests need their branch
+updated to report the new name. If that isn't possible, an admin can merge
+the pull request by bypassing the rules, which GitHub records, then apply
+`main.json`.
 
 ## Keep it private and legal
 

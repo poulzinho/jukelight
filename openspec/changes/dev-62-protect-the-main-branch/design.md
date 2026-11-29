@@ -90,7 +90,16 @@ pushes would still be possible, which is the gap this change closes).
 ## Risks / Trade-offs
 
 - [A CI job is renamed and its required check never reports] → The names
-  in `main.json` must change with `ci.yml`; `CONTRIBUTING.md` says so.
+  in `main.json` must change with `ci.yml`; `check-main.sh` fails in CI
+  when they differ, reading `ci.yml` with `yq` so the names are the ones
+  GitHub parses.
+- [The pull request that renames a job can't merge, because the live
+  ruleset still requires the old name] → Apply its `main.json` with
+  `--method PUT` just before merging it; the recorded admin bypass is the
+  fallback. `CONTRIBUTING.md` gives the order.
+- [The direct-push test lands a commit on `main` if the rules aren't
+  active] → Push only after GitHub lists the rules for `main`; if the push
+  is accepted, force-push `main` back to the previous commit at once.
 - [The flaky test blocks a merge] → Re-run the job, or the owner bypasses
   (decision 6).
 - [The JSON file and the live ruleset drift apart] → The file is the

@@ -5,9 +5,12 @@
 - [x] 1.4 Found in CodeRabbit's review: nothing checks `main.json`, so a renamed CI job would block every merge unnoticed. Test first: add `.github/rulesets/check-main.sh` (POSIX sh, `jq`), which fails when the required checks don't match the jobs in `ci.yml` or a rule from decisions 2 to 6 is missing; show it fails on a broken copy, then passes; run it and shellcheck it in CI's Shell job
 - [x] 1.5 Found in CodeRabbit's second review: `check-main.sh` misses a job in `ci.yml` without a `name` (its check would be named after the job's key, and not be required), and a `conditions.ref_name.exclude` that takes `main` out of the ruleset. Test first: show both broken cases pass the current check, then make it fail on a job without a name and on any exclusion
 - [x] 1.6 Found in CodeRabbit's third review: the unnamed-job check skips a job key followed by a comment (`  extra_check: # …`). Test first: show such a job passes the current check, then make the check match keys with a trailing comment
-- [x] 1.3 Verify: CI green and CodeRabbit's review handled on the pull request
+- [x] 1.7 Found in CodeRabbit's reply on 1.5: a quoted job key (`'extra_check':`) still escapes the unnamed-job check. Test first: show it passes the current check; then read `ci.yml` with a YAML parser (`yq`, preinstalled on GitHub's Ubuntu runners) instead of matching lines, so the jobs and their names are the ones GitHub parses; the earlier broken cases (renamed check, unnamed job, comment after the key) must still fail
+- [x] 1.8 Found in CodeRabbit's security notes: if the rules weren't active, the direct-push test (2.2) would leave a commit on the remote `main`. Rewrite 2.2: push only after 2.1 shows the rules for `main`, and if the push is accepted, force-push `main` back to the previous commit at once
+- [x] 1.9 Found in CodeRabbit's security notes: renaming a CI job blocks merges until the live ruleset has the new name. Say in `CONTRIBUTING.md` (and the design's risks) to apply the updated `main.json` with `--method PUT` just before merging the rename, with the recorded admin bypass as the fallback
+- [ ] 1.3 Verify: CI green and CodeRabbit's review handled on the pull request, with a full review after 1.7 to 1.9
 
 ## 2. Apply and check (after the merge, with the owner's approval)
 
 - [ ] 2.1 Apply the ruleset from `main` with `gh api --method POST …/rulesets --input .github/rulesets/main.json`; check `gh api repos/{owner}/{repo}/rules/branches/main` lists the rules
-- [ ] 2.2 Check a direct push to `main` is refused (an empty commit, then reset the local branch)
+- [ ] 2.2 Only once 2.1 lists the rules for `main`: note `main`'s commit, then check a direct push of an empty commit is refused and reset the local branch. If the push is accepted, force-push `main` back to the noted commit at once, and stop to find out why
