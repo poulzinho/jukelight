@@ -47,6 +47,7 @@ change can't break a job by itself. Alternative: pin the latest releases
 `actions-rust-lang/setup-rust-toolchain@*`, `Swatinem/rust-cache@*` (called
 by the Rust toolchain action) and `EmbarkStudios/cargo-deny-action@*`.
 GitHub-owned covers `actions/*` and CodeQL's `github/codeql-action`.
+GitHub also allows actions from the owner's own repositories.
 Alternatives: allowing all verified creators (wider than needed, and
 leaves out the two unverified ones anyway); pinning SHAs in the patterns
 too (every update would need a settings change; the SHA requirement below
@@ -66,20 +67,29 @@ and `selected-actions.json` of `PUT …/actions/permissions/selected-actions`.
 Both are reviewed like code, and `CONTRIBUTING.md` gives the two
 `gh api` commands, like the ruleset's. They hold no personal data.
 
-### 5. Updates by hand, prompted by Dependabot alerts
+### 5. Updates by hand, prompted by a monthly advisory check
 
-No Dependabot version-update pull requests: they would bypass Linear and
-OpenSpec, as the security-update pull requests would. Dependabot alerts,
-already on, cover GitHub Actions and report a pinned action with a known
-advisory; that becomes a Linear issue. Upgrades come as their own changes.
-Alternative: Dependabot version updates for `github-actions` only (current
-pins, but pull requests outside the workflow).
+Dependabot doesn't raise alerts for actions pinned to a commit SHA, only
+for those referenced by version (found in CodeRabbit's review). So a
+scheduled workflow, `advisories.yml`, runs
+`.github/actions-policy/check-advisories.sh` on the first of each month:
+for each pinned action it asks GitHub's advisory database
+(`GET /advisories?ecosystem=actions&affects=<action>@<release>`) by the
+release in its comment, and fails if any advisory applies, or if an action
+has no release comment to check. GitHub emails the failed run to the
+maintainer; the fix becomes a Linear issue and a change of its own.
+Actions that a pinned action calls itself (`Swatinem/rust-cache`) are
+pinned by that action and not checked. Alternatives, chosen against by the
+owner: Dependabot version updates (current pins, but pull requests from
+outside Linear and OpenSpec); a recurring reminder to check by hand.
 
 ### 6. Applied from the pull request's branch, in a safe order
 
 1. Push the pinned `ci.yml`; CI passes with the same code as before.
 2. Apply `permissions.json`, then the selected list at once: GitHub only
    accepts the list once `allowed_actions` is `selected` (found in 1.4).
+   Read both back and compare them with the files; if the list failed,
+   apply it again.
 3. Re-run CI on the pull request: all jobs must still pass.
 4. Show a tag reference and an action outside the allowlist are refused,
    on a throwaway branch with a test workflow, deleted afterwards.
@@ -90,11 +100,11 @@ pins, but pull requests outside the workflow).
 
 ## Risks / Trade-offs
 
-- [CodeQL's default setup is refused by the SHA requirement] → Step 5
-  checks it before the merge. If it fails, set `sha_pinning_required` back
-  to `false` and keep the allowlist; record the gap.
-- [The pins go stale] → Dependabot alerts report advisories; upgrades are
-  their own changes (decision 5).
+- [CodeQL's default setup is refused by the SHA requirement] → Checked in
+  1.6: it analysed all three languages with the requirement on, so no
+  fallback was needed.
+- [The pins go stale] → The monthly advisory check reports advisories;
+  upgrades are their own changes (decision 5).
 - [An action's own image or downloads change under a pinned SHA] →
   Accepted; `cargo-deny-action` pins its base image by digest, and the
   others run Node code from the pinned commit.

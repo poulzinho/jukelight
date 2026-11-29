@@ -100,14 +100,19 @@ run.
   ```
 
   Find a release's commit with
-  `git ls-remote --tags https://github.com/OWNER/REPO.git vX.Y.Z` (for an
-  annotated tag, take the line ending in `^{}`).
+  `git ls-remote --tags https://github.com/OWNER/REPO.git vX.Y.Z 'vX.Y.Z^{}'`.
+  For an annotated tag it prints two lines: take the one ending in `^{}`,
+  which is the commit; the other is the tag object.
 - **A new owner** goes on the allowlist: add `OWNER/REPO@*` to
   `selected-actions.json`. Actions that the new action calls itself must be
   allowed too. A maintainer applies the file from the pull request's branch
   before it is merged.
-- **Updating** an action, for example after a Dependabot alert, is a change
-  of its own: new SHA, new comment, and CI must pass.
+- **Updating** an action is a change of its own: new SHA, new comment, and
+  CI must pass. Dependabot doesn't raise alerts for actions pinned to a SHA,
+  so the Advisories workflow asks GitHub's advisory database about each
+  pinned action, by the release in its comment, once a month. A failed run
+  is emailed to the maintainer and becomes a Linear issue. Run it by hand
+  with `.github/actions-policy/check-advisories.sh`.
 
 Maintainers apply the settings in this order (GitHub only accepts the list
 once Actions is limited to selected actions):
@@ -116,6 +121,11 @@ once Actions is limited to selected actions):
 gh api --method PUT repos/{owner}/{repo}/actions/permissions --input .github/actions-policy/permissions.json
 gh api --method PUT repos/{owner}/{repo}/actions/permissions/selected-actions --input .github/actions-policy/selected-actions.json
 ```
+
+Both commands must succeed. Then read the settings back with
+`gh api repos/{owner}/{repo}/actions/permissions` and
+`gh api repos/{owner}/{repo}/actions/permissions/selected-actions`, and
+compare them with the files. If the second command failed, run it again.
 
 ## Keep it private and legal
 

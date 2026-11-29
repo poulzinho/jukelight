@@ -18,15 +18,17 @@ merges into `main` (DEV-62).
 - Keep both settings in the repository as JSON, in `.github/actions-policy/`
   (not `.github/actions/`, which usually holds a repository's own actions),
   applied with `gh api` like the ruleset.
+- A monthly Advisories workflow that asks GitHub's advisory database about
+  each pinned action, because Dependabot doesn't raise alerts for actions
+  pinned to a SHA.
 - `CONTRIBUTING.md`: how to add or update an action.
 
 Non-goals:
 - Upgrading actions to newer major versions (several are behind; for
   example `actions/checkout` v4 against v7). That changes what CI runs,
   so it needs its own change.
-- Dependabot version-update pull requests. Dependabot alerts (already on)
-  report advisories for pinned actions; fixes go through Linear and
-  OpenSpec, as for other dependencies.
+- Dependabot version-update pull requests: they would come from outside
+  Linear and OpenSpec.
 - Pinning the container images that actions use inside.
 
 ## Capabilities
@@ -40,7 +42,9 @@ The change sets `skip_specs: true`.
 
 ## Impact
 
-- `.github/workflows/ci.yml`: the seven actions pinned.
+- `.github/workflows/ci.yml`: the seven actions pinned; new
+  `.github/workflows/advisories.yml` and
+  `.github/actions-policy/check-advisories.sh`.
 - New `.github/actions-policy/permissions.json` and
   `.github/actions-policy/selected-actions.json`.
 - GitHub settings: Actions limited to the allowlist, full-SHA pins
