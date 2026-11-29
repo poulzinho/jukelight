@@ -12,4 +12,4 @@
 ## 3. Settings and process (before the merge)
 
 - [x] 3.1 The owner: turn off Copilot's automatic pull request reviews (found: nothing to turn off; the repository has no rulesets, so Copilot never reviewed by itself, and Copilot code review is no longer enabled for the owner's account)
-- [ ] 3.2 The agent: update the recorded pull request review process: reply, resolve, then `@coderabbitai review` instead of requesting a Copilot review
+- [x] 3.2 The agent: update the recorded pull request review process: reply, resolve, then `@coderabbitai review` instead of requesting a Copilot review
