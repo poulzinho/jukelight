@@ -23,6 +23,23 @@ checks=$(jq -r '.rules[] | select(.type == "required_status_checks")
 if [ -z "$jobs" ]; then
 	fail "no job names found in $workflow"
 fi
+
+# Every job needs a name: a job without one reports a check named after its
+# key, which the ruleset wouldn't require. Jobs are keys indented by two
+# spaces under "jobs:"; their settings are indented by four.
+unnamed=$(awk '
+	/^jobs:/ { in_jobs = 1; next }
+	in_jobs && /^[^ #]/ { in_jobs = 0 }
+	in_jobs && /^  [A-Za-z0-9_-]+:[ ]*$/ {
+		if (job != "" && !named) print job
+		job = $1; sub(/:$/, "", job); named = 0; next
+	}
+	in_jobs && /^    name: / { named = 1 }
+	END { if (job != "" && !named) print job }
+' "$workflow")
+if [ -n "$unnamed" ]; then
+	fail "every job in $workflow needs a name; without one: $(printf "%s " "$unnamed" | tr "\n" " ")"
+fi
 if [ "$jobs" != "$checks" ]; then
 	fail "required checks differ from the jobs in $workflow"
 	printf 'jobs:\n%s\nrequired checks:\n%s\n' "$jobs" "$checks" >&2
@@ -38,6 +55,8 @@ expect() {
 expect "it must apply to the default branch, and be active" \
 	'.target == "branch" and .enforcement == "active"
 	and .conditions.ref_name.include == ["~DEFAULT_BRANCH"]'
+expect "it must exclude no branch, or main could be left out" \
+	'(.conditions.ref_name.exclude // []) == []'
 expect "changes must go through a pull request, with no approvals required" \
 	'any(.rules[]; .type == "pull_request"
 	and .parameters.required_approving_review_count == 0)'
