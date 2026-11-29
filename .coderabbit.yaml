@@ -1,0 +1,81 @@
+# CodeRabbit's reviews for Jukelight. The rules come from
+# openspec/config.yaml and CONTRIBUTING.md; keep them in step.
+# Schema: https://coderabbit.ai/integrations/schema.v2.json
+language: en-GB
+tone_instructions: >-
+  Plain language: short sentences, active voice, one term per concept.
+  Be direct and specific, and give the reason for each finding.
+
+reviews:
+  profile: chill
+  high_level_summary: true
+  # One maintainer and no labels: leave out what doesn't apply.
+  poem: false
+  in_progress_fortune: false
+  suggested_reviewers: false
+  suggested_labels: false
+  auto_review:
+    enabled: true
+    drafts: false
+
+  # Generated or recorded files: lock files are checked by cargo deny and
+  # CI, recorded fixtures by the no_personal_data tests.
+  path_filters:
+    - "!Cargo.lock"
+    - "!web/kiosk/package-lock.json"
+    - "!web/kiosk/dist/**"
+    - "!crates/*/tests/fixtures/**"
+
+  path_instructions:
+    - path: "**/*"
+      instructions: |
+        Jukelight is public under the MIT licence. Flag:
+        - Personal data: real IP addresses, MAC addresses, device, room or
+          user names, host names, or tokens. Only example values are allowed:
+          192.168.1.x addresses and aa:bb:cc:dd:ee:ff.
+        - Secrets outside .env, and any log line that could print a secret.
+        - Third-party logos or trademarked images in the repository (brand
+          logos are user-supplied in the git-ignored brand-assets/ folder).
+        - Writing that isn't plain British English: long sentences, passive
+          voice, or two terms for one concept.
+    - path: "crates/domain/**"
+      instructions: |
+        The domain has no IO dependencies: no network, file system, clock
+        or database access, and no adapter crates. Use the domain language
+        (Device, Session, Snapshot, Position, Queue, Display decision, Grace
+        period); no vendor terms.
+    - path: "crates/application/**"
+      instructions: |
+        Application code depends only on the domain and its own ports. Vendor
+        terms (BluOS, Music Assistant field names) must not appear here.
+    - path: "crates/adapter-*/**"
+      instructions: |
+        Adapters are anti-corruption layers: vendor terms and field names stop
+        here and are translated into the domain language. Adapters depend
+        inward only. Test fixtures must hold scrubbed, example values only.
+    - path: "web/kiosk/**"
+      instructions: |
+        The kiosk uses Jukelight's vmin-based theme tokens, not px or rem.
+        Animations change only opacity and transform. Nothing is loaded from
+        the internet at runtime: fonts and assets are bundled. Tests come
+        first: each behaviour has a component or end-to-end test.
+    - path: "host/**"
+      instructions: |
+        Shell scripts run on the reference host (see docs/reference-setup.md).
+        They are POSIX sh (no bashisms) with set -u, and quote variables. The
+        display agent runs for a long time and handles failures itself
+        instead of exiting, so don't ask for set -e. Never print secrets such
+        as the smart plug's credentials.
+    - path: "openspec/**"
+      instructions: |
+        OpenSpec changes: every requirement has at least one WHEN/THEN
+        scenario that can become an automated test. Specs use the domain
+        language; vendor field names only in integration capabilities.
+        Designs record each decision with the alternatives considered. Tasks
+        are ordered test-first. In a pull request, check that the code matches
+        the change's design and tasks, and that ticked tasks are done.
+    - path: "**/*.md"
+      instructions: |
+        Documentation in plain British English. Example values only. Commands
+        must match the repository (scripts, file names, environment
+        variables in .env.example).
