@@ -43,6 +43,30 @@ Commits and pull request titles use conventional commits:
 `type(scope): what the change does`, for example
 `fix(kiosk): keep the title's letters inside its room`.
 
+## How `main` is protected
+
+`main` changes only through a pull request:
+
+- the five CI jobs must pass before it can be merged;
+- pull requests are squash-merged, so `main` keeps one commit per change;
+- force pushes to `main`, and deleting it, are blocked.
+
+CodeRabbit reviews each pull request; its review is advisory, and no
+approval is required.
+
+The rules are a GitHub ruleset, kept in
+[`.github/rulesets/main.json`](.github/rulesets/main.json). If you rename a
+job in `.github/workflows/ci.yml`, rename its check in `main.json` too, or
+the required check never reports and no pull request can be merged.
+Maintainers apply the file with:
+
+```sh
+gh api --method POST repos/{owner}/{repo}/rulesets --input .github/rulesets/main.json
+```
+
+and update an existing ruleset with `--method PUT` on
+`repos/{owner}/{repo}/rulesets/<id>`.
+
 ## Keep it private and legal
 
 - **Example values only:** in code, tests, fixtures, docs, issues and pull

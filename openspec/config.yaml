@@ -55,6 +55,9 @@ context: |
     and each new push by itself; ask with `@coderabbitai review` only when
     it doesn't. Its findings are handled like any review: a task in the
     active change first, then a reply, and the thread resolved.
+  - main is protected by the ruleset in .github/rulesets/main.json: it
+    changes only by squash-merging a pull request whose five CI jobs pass.
+    Renaming a CI job means renaming its check in main.json too.
 
   Writing: plain language. Short sentences, active voice, one term per
   concept.
