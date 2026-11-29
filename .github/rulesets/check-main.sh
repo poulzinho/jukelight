@@ -1,7 +1,7 @@
 #!/bin/sh
 # Checks that the ruleset protecting main matches CI and the decisions in
 # DEV-62: the required checks are exactly the jobs in ci.yml, and each rule
-# is present. Exits non-zero, naming what differs.
+# is present. Exits non-zero, naming what differs. Needs yq and jq.
 #
 # Usage: check-main.sh [ruleset.json] [ci.yml]
 set -u
@@ -15,8 +15,20 @@ fail() {
 	failed=1
 }
 
-# The jobs' names: "name:" lines indented by four spaces, under "jobs:".
-jobs=$(sed -n '/^jobs:/,$ s/^    name: //p' "$workflow" | sort)
+for tool in yq jq; do
+	if ! command -v "$tool" >/dev/null 2>&1; then
+		printf 'check-main: %s is needed (preinstalled on GitHub runners)\n' "$tool" >&2
+		exit 2
+	fi
+done
+
+# Read the workflow with a YAML parser, so the jobs and their names are the
+# ones GitHub sees, whatever the keys' quoting or comments.
+if ! jobs_json=$(yq -o=json '.jobs' "$workflow"); then
+	fail "can't read the jobs in $workflow"
+	exit 1
+fi
+jobs=$(printf '%s' "$jobs_json" | jq -r '.[]?.name // empty' | sort)
 checks=$(jq -r '.rules[] | select(.type == "required_status_checks")
 	| .parameters.required_status_checks[].context' "$ruleset" | sort)
 
@@ -25,21 +37,11 @@ if [ -z "$jobs" ]; then
 fi
 
 # Every job needs a name: a job without one reports a check named after its
-# key, which the ruleset wouldn't require. Jobs are keys indented by two
-# spaces under "jobs:", perhaps with a comment; their settings are
-# indented by four.
-unnamed=$(awk '
-	/^jobs:/ { in_jobs = 1; next }
-	in_jobs && /^[^ #]/ { in_jobs = 0 }
-	in_jobs && /^  [A-Za-z0-9_-]+:[ ]*(#.*)?$/ {
-		if (job != "" && !named) print job
-		job = $1; sub(/:$/, "", job); named = 0; next
-	}
-	in_jobs && /^    name: / { named = 1 }
-	END { if (job != "" && !named) print job }
-' "$workflow")
+# key, which the ruleset wouldn't require.
+unnamed=$(printf '%s' "$jobs_json" | jq -r 'to_entries[]?
+	| select((.value.name // "") == "") | .key' | tr '\n' ' ')
 if [ -n "$unnamed" ]; then
-	fail "every job in $workflow needs a name; without one: $(printf "%s " "$unnamed" | tr "\n" " ")"
+	fail "every job in $workflow needs a name; without one: $unnamed"
 fi
 if [ "$jobs" != "$checks" ]; then
 	fail "required checks differ from the jobs in $workflow"

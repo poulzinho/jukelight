@@ -55,7 +55,7 @@ jobs:
       - run: shellcheck --version
       - run: shellcheck host/display-agent/jukelight-display-agent .github/rulesets/check-main.sh
       # The ruleset protecting main must name these jobs as its required
-      # checks (jq is preinstalled too).
+      # checks (yq and jq are preinstalled too).
       - run: .github/rulesets/check-main.sh
 
   e2e:
