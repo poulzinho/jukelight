@@ -76,10 +76,12 @@ scheduled workflow, `advisories.yml`, runs
 for each pinned action it asks GitHub's advisory database
 (`GET /advisories?ecosystem=actions&affects=<action>@<release>`) by the
 release in its comment, and fails if any advisory applies, or if an action
-has no release comment to check, and reports every affected action. A
-failed run shows on the Actions tab, and GitHub emails it to the user who
-created the workflow or last turned it back on, if their Actions email
-notifications are on. The fix becomes a Linear issue and a change of its
+has no release comment to check, or if the comment's release tag doesn't
+point to the pinned commit (`git ls-remote`), so a stale comment can't
+hide an advisory. It reports every affected action. A failed run shows on
+the Actions tab. GitHub emails it to the user who created the workflow, or
+whoever last changed its schedule or turned it back on, if their Actions
+email notifications are on. The fix becomes a Linear issue and a change of its
 own. In a public repository GitHub turns off scheduled workflows after 60
 days without activity; `CONTRIBUTING.md` says how to notice
 (`gh workflow list --all`) and turn it back on. A CI step that fails when
@@ -96,7 +98,8 @@ outside Linear and OpenSpec); a recurring reminder to check by hand.
 2. Apply `permissions.json`, then the selected list at once: GitHub only
    accepts the list once `allowed_actions` is `selected` (found in 1.4).
    Read both back and compare them with the files; if the list failed,
-   apply it again.
+   apply it again. If the apply can't be finished, undo it with the
+   rollback below.
 3. Re-run CI on the pull request: all jobs must still pass.
 4. Show a tag reference and an action outside the allowlist are refused,
    on a throwaway branch with a test workflow, deleted afterwards.

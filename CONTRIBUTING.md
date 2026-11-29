@@ -110,10 +110,12 @@ run.
 - **Updating** an action is a change of its own: new SHA, new comment, and
   CI must pass. Dependabot doesn't raise alerts for actions pinned to a SHA,
   so the Advisories workflow asks GitHub's advisory database about each
-  pinned action, by the release in its comment, once a month. A failed run
-  shows on the repository's Actions tab, and GitHub emails it to the user
-  who created the workflow or last turned it back on, if their Actions email
-  notifications are on (GitHub's Settings → Notifications → Actions). The
+  pinned action, by the release in its comment, once a month. It also fails
+  when a comment's release tag doesn't point to the pinned commit. A failed
+  run shows on the repository's Actions tab. GitHub emails it to the user
+  who created the workflow, or, after that, to whoever last changed its
+  schedule or last turned it back on, if their Actions email notifications
+  are on (GitHub's Settings → Notifications → Actions). The
   fix becomes a Linear issue. Run the check by hand with
   `.github/actions-policy/check-advisories.sh`.
 - **The schedule can stop:** in a public repository, GitHub turns off
@@ -134,6 +136,11 @@ Both commands must succeed. Then read the settings back with
 `gh api repos/{owner}/{repo}/actions/permissions` and
 `gh api repos/{owner}/{repo}/actions/permissions/selected-actions`, and
 compare them with the files. If the second command failed, run it again.
+If the apply can't be finished, undo it, so CI runs as before:
+
+```sh
+gh api --method PUT repos/{owner}/{repo}/actions/permissions -F enabled=true -f allowed_actions=all -F sha_pinning_required=false
+```
 
 ## Keep it private and legal
 
