@@ -43,6 +43,46 @@ Commits and pull request titles use conventional commits:
 `type(scope): what the change does`, for example
 `fix(kiosk): keep the title's letters inside its room`.
 
+## How `main` is protected
+
+`main` changes only through a pull request:
+
+- the five CI jobs must pass before it can be merged (an admin can bypass
+  this when merging a pull request, for example past a flaky test; GitHub
+  records each bypass);
+- pull requests are squash-merged, so `main` keeps one commit per change;
+- force pushes to `main`, and deleting it, are blocked.
+
+CodeRabbit reviews each pull request; its review is advisory, and no
+approval is required.
+
+The rules are a GitHub ruleset, kept in
+[`.github/rulesets/main.json`](.github/rulesets/main.json). Its required
+checks must be the jobs in `.github/workflows/ci.yml`, by name.
+`.github/rulesets/check-main.sh` checks this, and the other rules, in CI; to
+run it locally you need `yq` and `jq`.
+
+Maintainers apply the file with:
+
+```sh
+gh api --method POST repos/{owner}/{repo}/rulesets --input .github/rulesets/main.json
+```
+
+and update an existing ruleset with `--method PUT` on
+`repos/{owner}/{repo}/rulesets/<id>`.
+
+**Renaming a CI job:** rename its check in `main.json` in the same pull
+request. The live ruleset still requires the old name, so that pull request
+can't be merged as it is. Just before merging it, a maintainer checks that
+the renamed check is the only change to `main.json`, then applies it with
+`--method PUT`; then the new name is required, and the pull
+request's checks report it. Other open pull requests need their branch
+updated to report the new name. If that isn't possible, an admin can merge
+the pull request by bypassing the rules, which GitHub records, then apply
+`main.json`. If the rename is abandoned after its `main.json` was applied,
+apply `main.json` from `main` again with `--method PUT`, so the required
+checks match the jobs that still run.
+
 ## Keep it private and legal
 
 - **Example values only:** in code, tests, fixtures, docs, issues and pull
