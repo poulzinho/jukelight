@@ -111,5 +111,7 @@ outside Linear and OpenSpec); a recurring reminder to check by hand.
 
 ## Migration Plan
 
-Follow decision 6. Rollback: `PUT …/actions/permissions` with
+Follow decision 6. After the merge (a step, not a task): run the
+Advisories workflow once by hand from `main` (`gh workflow run
+advisories.yml`). Rollback: `PUT …/actions/permissions` with
 `allowed_actions: all` and `sha_pinning_required: false`.
