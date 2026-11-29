@@ -53,7 +53,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       # shellcheck is preinstalled on GitHub's Ubuntu runners.
       - run: shellcheck --version
-      - run: shellcheck host/display-agent/jukelight-display-agent .github/rulesets/check-main.sh
+      - run: shellcheck host/display-agent/jukelight-display-agent .github/rulesets/check-main.sh .github/actions-policy/check-advisories.sh
       # The ruleset protecting main must name these jobs as its required
       # checks (yq and jq are preinstalled too).
       - run: .github/rulesets/check-main.sh
