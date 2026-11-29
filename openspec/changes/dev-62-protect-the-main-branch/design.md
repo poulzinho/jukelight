@@ -99,7 +99,12 @@ pushes would still be possible, which is the gap this change closes).
   fallback. `CONTRIBUTING.md` gives the order.
 - [The direct-push test lands a commit on `main` if the rules aren't
   active] → Push only after GitHub lists the rules for `main`; if the push
-  is accepted, force-push `main` back to the previous commit at once.
+  is accepted, undo it at once with `--force-with-lease`, so `main` is
+  rewritten only while the test commit is still on top; otherwise revert
+  it through a pull request.
+- [A rename is abandoned after its `main.json` was applied] → Apply
+  `main.json` from `main` again, so the required checks match the jobs
+  that still run.
 - [The flaky test blocks a merge] → Re-run the job, or the owner bypasses
   (decision 6).
 - [The JSON file and the live ruleset drift apart] → The file is the

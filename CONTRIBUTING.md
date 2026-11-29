@@ -47,7 +47,9 @@ Commits and pull request titles use conventional commits:
 
 `main` changes only through a pull request:
 
-- the five CI jobs must pass before it can be merged;
+- the five CI jobs must pass before it can be merged (an admin can bypass
+  this when merging a pull request, for example past a flaky test; GitHub
+  records each bypass);
 - pull requests are squash-merged, so `main` keeps one commit per change;
 - force pushes to `main`, and deleting it, are blocked.
 
@@ -76,7 +78,9 @@ can't be merged as it is. Just before merging it, a maintainer applies its
 request's checks report it. Other open pull requests need their branch
 updated to report the new name. If that isn't possible, an admin can merge
 the pull request by bypassing the rules, which GitHub records, then apply
-`main.json`.
+`main.json`. If the rename is abandoned after its `main.json` was applied,
+apply `main.json` from `main` again with `--method PUT`, so the required
+checks match the jobs that still run.
 
 ## Keep it private and legal
 

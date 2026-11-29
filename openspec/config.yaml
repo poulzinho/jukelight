@@ -57,6 +57,8 @@ context: |
     active change first, then a reply, and the thread resolved.
   - main is protected by the ruleset in .github/rulesets/main.json: it
     changes only by squash-merging a pull request whose five CI jobs pass.
+    The one exception: an admin may merge a pull request by bypassing the
+    rules (for example past a flaky test), which GitHub records.
     Renaming a CI job means renaming its check in main.json too;
     .github/rulesets/check-main.sh checks this in CI.
 
