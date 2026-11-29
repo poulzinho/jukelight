@@ -58,6 +58,7 @@ The rules are a GitHub ruleset, kept in
 [`.github/rulesets/main.json`](.github/rulesets/main.json). If you rename a
 job in `.github/workflows/ci.yml`, rename its check in `main.json` too, or
 the required check never reports and no pull request can be merged.
+`.github/rulesets/check-main.sh` checks this in CI.
 Maintainers apply the file with:
 
 ```sh
