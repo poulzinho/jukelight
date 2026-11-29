@@ -73,8 +73,9 @@ and update an existing ruleset with `--method PUT` on
 
 **Renaming a CI job:** rename its check in `main.json` in the same pull
 request. The live ruleset still requires the old name, so that pull request
-can't be merged as it is. Just before merging it, a maintainer applies its
-`main.json` with `--method PUT`; then the new name is required, and the pull
+can't be merged as it is. Just before merging it, a maintainer checks that
+the renamed check is the only change to `main.json`, then applies it with
+`--method PUT`; then the new name is required, and the pull
 request's checks report it. Other open pull requests need their branch
 updated to report the new name. If that isn't possible, an admin can merge
 the pull request by bypassing the rules, which GitHub records, then apply

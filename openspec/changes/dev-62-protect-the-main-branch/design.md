@@ -100,8 +100,8 @@ pushes would still be possible, which is the gap this change closes).
 - [The direct-push test lands a commit on `main` if the rules aren't
   active] → Push only after GitHub lists the rules for `main`; if the push
   is accepted, undo it at once with `--force-with-lease`, so `main` is
-  rewritten only while the test commit is still on top; otherwise revert
-  it through a pull request.
+  rewritten only while the test commit is still on top; otherwise leave it:
+  the test commit is empty and changes no file.
 - [A rename is abandoned after its `main.json` was applied] → Apply
   `main.json` from `main` again, so the required checks match the jobs
   that still run.
