@@ -26,11 +26,12 @@ fi
 
 # Every job needs a name: a job without one reports a check named after its
 # key, which the ruleset wouldn't require. Jobs are keys indented by two
-# spaces under "jobs:"; their settings are indented by four.
+# spaces under "jobs:", perhaps with a comment; their settings are
+# indented by four.
 unnamed=$(awk '
 	/^jobs:/ { in_jobs = 1; next }
 	in_jobs && /^[^ #]/ { in_jobs = 0 }
-	in_jobs && /^  [A-Za-z0-9_-]+:[ ]*$/ {
+	in_jobs && /^  [A-Za-z0-9_-]+:[ ]*(#.*)?$/ {
 		if (job != "" && !named) print job
 		job = $1; sub(/:$/, "", job); named = 0; next
 	}
