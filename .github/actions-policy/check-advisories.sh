@@ -8,8 +8,17 @@
 # Usage: check-advisories.sh [workflow ...]
 set -u
 
+# GitHub reads workflows ending in .yml or .yaml; take only files that exist.
 if [ "$#" -eq 0 ]; then
-	set -- .github/workflows/*.yml
+	for file in .github/workflows/*.yml .github/workflows/*.yaml; do
+		if [ -f "$file" ]; then
+			set -- "$@" "$file"
+		fi
+	done
+fi
+if [ "$#" -eq 0 ]; then
+	echo "check-advisories: no workflows found" >&2
+	exit 1
 fi
 failed=0
 
@@ -29,17 +38,21 @@ if [ -n "$unchecked" ]; then
 	failed=1
 fi
 
-echo "$pins" | while read -r action version; do
+# Check every pin, even after one is affected, so the report is complete.
+# A here-document keeps the loop in this shell, so it can set "failed".
+while read -r action version; do
 	if ! found=$(gh api "/advisories?ecosystem=actions&affects=$action@$version" \
 		--jq '.[] | "  \(.ghsa_id) (\(.severity)): \(.summary)"'); then
 		echo "check-advisories: can't query advisories for $action@$version" >&2
-		exit 1
-	fi
-	if [ -n "$found" ]; then
+		failed=1
+	elif [ -n "$found" ]; then
 		printf 'check-advisories: %s %s is affected:\n%s\n' "$action" "$version" "$found" >&2
-		exit 1
+		failed=1
+	else
+		echo "check-advisories: $action $version has no advisories"
 	fi
-	echo "check-advisories: $action $version has no advisories"
-done || failed=1
+done <<PINS
+$pins
+PINS
 
 exit "$failed"
