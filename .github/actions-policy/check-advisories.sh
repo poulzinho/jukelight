@@ -2,8 +2,9 @@
 # Asks GitHub's advisory database about each pinned action in the
 # workflows, by the release in its comment (`@<sha> # vX.Y.Z`). Dependabot
 # doesn't raise alerts for actions pinned to a commit SHA, so this check
-# runs monthly instead (DEV-63). Exits non-zero, naming each affected
-# action and its advisories. Needs gh, with GH_TOKEN set in CI.
+# runs monthly instead (DEV-63). It also checks that each comment's release
+# tag points to the pinned commit. Exits non-zero, naming each affected
+# action and its advisories. Needs gh and git, with GH_TOKEN set in CI.
 #
 # Usage: check-advisories.sh [workflow ...]
 set -u
@@ -22,8 +23,8 @@ if [ "$#" -eq 0 ]; then
 fi
 failed=0
 
-# "owner/repo X.Y.Z" for each pinned action, once.
-pins=$(sed -nE 's/^[[:space:]-]*uses: ([^@ ]+)@[0-9a-f]{40} # v?([0-9][0-9.]*)[[:space:]]*$/\1 \2/p' "$@" | sort -u)
+# "owner/repo SHA X.Y.Z" for each pinned action, once.
+pins=$(sed -nE 's/^[[:space:]-]*uses: ([^@ ]+)@([0-9a-f]{40}) # v?([0-9][0-9.]*)[[:space:]]*$/\1 \2 \3/p' "$@" | sort -u)
 if [ -z "$pins" ]; then
 	echo "check-advisories: no pinned actions found in $*" >&2
 	exit 1
@@ -40,7 +41,24 @@ fi
 
 # Check every pin, even after one is affected, so the report is complete.
 # A here-document keeps the loop in this shell, so it can set "failed".
-while read -r action version; do
+# The commit a release tag points to: for an annotated tag, the peeled
+# "^{}" line. Tags are tried with and without a leading "v".
+tag_commit() {
+	git ls-remote --tags "https://github.com/$1.git" \
+		"v$2" "v$2^{}" "$2" "$2^{}" 2>/dev/null \
+		| awk '$2 ~ /\^\{\}$/ { peeled = $1 } { any = $1 } END { print (peeled != "" ? peeled : any) }'
+}
+
+while read -r action sha version; do
+	# The release comment must name the pinned commit, or the advisories
+	# below would be checked for the wrong release.
+	repo=$(echo "$action" | cut -d/ -f1-2)
+	tagged=$(tag_commit "$repo" "$version")
+	if [ "$tagged" != "$sha" ]; then
+		echo "check-advisories: $action is pinned to $sha, but release $version is ${tagged:-not found}" >&2
+		failed=1
+		continue
+	fi
 	if ! found=$(gh api "/advisories?ecosystem=actions&affects=$action@$version" \
 		--jq '.[] | "  \(.ghsa_id) (\(.severity)): \(.summary)"'); then
 		echo "check-advisories: can't query advisories for $action@$version" >&2
