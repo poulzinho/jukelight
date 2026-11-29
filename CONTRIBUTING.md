@@ -22,8 +22,10 @@ workflow, in `openspec/`:
 2. **Apply:** work through the tasks, test first: each scenario becomes a
    failing test, then the code that makes it pass.
 3. **Verify:** check the code against the specs, design and tasks.
-4. **Archive:** merge the delta specs into `openspec/specs/` and move the
-   change to `openspec/changes/archive/`.
+4. **Archive:** once the pull request is approved, merge the delta specs
+   into `openspec/specs/` and move the change to `openspec/changes/archive/`,
+   in the same pull request. Then it can be merged. Every task finishes
+   before this, so no second pull request is needed.
 
 Feedback during review becomes a task in the change first, then a fix.
 
