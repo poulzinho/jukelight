@@ -1,7 +1,8 @@
 ## 1. CodeRabbit's configuration (one pull request, DEV-61)
 
 - [x] 1.1 Add `.coderabbit.yaml` (decisions 1 to 5): `en-GB`, the `chill` profile, the path instructions taken from `openspec/config.yaml` (as updated in 2.1) and `CONTRIBUTING.md`, the quieter walkthrough, automatic reviews on without drafts, and the path filters; validate it against CodeRabbit's JSON schema
-- [ ] 1.2 Open the pull request, trigger `@coderabbitai review`, and check the review follows the configuration (British English, no poem or fortune, no comments on lock files); reply to and resolve its findings through tasks here
+- [x] 1.2 Open the pull request and check CodeRabbit's review follows the configuration (British English, `chill` from the repository's file, no poem, fortune, suggested reviewers or labels; no actionable comments). Found: CodeRabbit reviewed by itself as soon as the pull request opened, even below 10 stars (the account is on the Advanced trial), and it re-reviews each new push incrementally
+- [x] 1.4 Found in the review (1.2): say in `openspec/config.yaml` that CodeRabbit reviews each pull request and each new push by itself, and that `@coderabbitai review` is only for when it doesn't; record the same in the review process (3.2)
 - [ ] 1.3 Verify: CI green on the pull request
 
 ## 2. The rules CodeRabbit reviews against (same pull request)

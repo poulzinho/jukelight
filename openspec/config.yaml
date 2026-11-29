@@ -51,8 +51,9 @@ context: |
     Types: feat, fix, test, refactor, docs, build, ci, chore.
     Scopes: domain, application, bluos, music-assistant, fake, artwork,
     api, app, kiosk, host, docker, ci, openspec, docs.
-  - Pull requests are reviewed by CodeRabbit: ask with `@coderabbitai
-    review`. Its findings are handled like any review: a task in the
+  - Pull requests are reviewed by CodeRabbit. It reviews each pull request
+    and each new push by itself; ask with `@coderabbitai review` only when
+    it doesn't. Its findings are handled like any review: a task in the
     active change first, then a reply, and the thread resolved.
 
   Writing: plain language. Short sentences, active voice, one term per
