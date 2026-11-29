@@ -125,22 +125,31 @@ run.
   Actions tab), and run it once with `gh workflow run advisories.yml`.
 
 Maintainers apply the settings in this order (GitHub only accepts the list
-once Actions is limited to selected actions):
+once Actions is limited to selected actions). First save the current
+settings, so the apply can be undone:
 
 ```sh
+gh api repos/{owner}/{repo}/actions/permissions --jq '{enabled, allowed_actions, sha_pinning_required}' > /tmp/actions-permissions.before.json
+gh api repos/{owner}/{repo}/actions/permissions/selected-actions > /tmp/selected-actions.before.json  # fails while all actions are allowed; that's fine
 gh api --method PUT repos/{owner}/{repo}/actions/permissions --input .github/actions-policy/permissions.json
 gh api --method PUT repos/{owner}/{repo}/actions/permissions/selected-actions --input .github/actions-policy/selected-actions.json
 ```
 
-Both commands must succeed. Then read the settings back with
+Both `PUT` commands must succeed. Then read the settings back with
 `gh api repos/{owner}/{repo}/actions/permissions` and
 `gh api repos/{owner}/{repo}/actions/permissions/selected-actions`, and
 compare them with the files. If the second command failed, run it again.
-If the apply can't be finished, undo it, so CI runs as before:
+If the apply can't be finished, put the saved settings back, the list first
+if it was saved:
 
 ```sh
-gh api --method PUT repos/{owner}/{repo}/actions/permissions -F enabled=true -f allowed_actions=all -F sha_pinning_required=false
+gh api --method PUT repos/{owner}/{repo}/actions/permissions/selected-actions --input /tmp/selected-actions.before.json
+gh api --method PUT repos/{owner}/{repo}/actions/permissions --input /tmp/actions-permissions.before.json
 ```
+
+These commands change only which actions may run and the pinning rule;
+other Actions settings, such as approval for first-time contributors, stay
+as they are.
 
 ## Keep it private and legal
 

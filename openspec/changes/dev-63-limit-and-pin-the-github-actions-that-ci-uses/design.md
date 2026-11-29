@@ -98,8 +98,8 @@ outside Linear and OpenSpec); a recurring reminder to check by hand.
 2. Apply `permissions.json`, then the selected list at once: GitHub only
    accepts the list once `allowed_actions` is `selected` (found in 1.4).
    Read both back and compare them with the files; if the list failed,
-   apply it again. If the apply can't be finished, undo it with the
-   rollback below.
+   apply it again. Save the current settings before applying; if the
+   apply can't be finished, put the saved ones back.
 3. Re-run CI on the pull request: all jobs must still pass.
 4. Show a tag reference and an action outside the allowlist are refused,
    on a throwaway branch with a test workflow, deleted afterwards.
@@ -123,5 +123,5 @@ outside Linear and OpenSpec); a recurring reminder to check by hand.
 
 Follow decision 6. After the merge (a step, not a task): run the
 Advisories workflow once by hand from `main` (`gh workflow run
-advisories.yml`). Rollback: `PUT …/actions/permissions` with
+advisories.yml`). Rollback for this first apply (the settings saved before it): `PUT …/actions/permissions` with
 `allowed_actions: all` and `sha_pinning_required: false`.
