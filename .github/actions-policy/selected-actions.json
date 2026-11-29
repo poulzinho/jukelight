@@ -1,0 +1,11 @@
+{
+  "github_owned_allowed": true,
+  "verified_allowed": false,
+  "patterns_allowed": [
+    "actions-rust-lang/setup-rust-toolchain@*",
+    "docker/build-push-action@*",
+    "docker/setup-buildx-action@*",
+    "EmbarkStudios/cargo-deny-action@*",
+    "Swatinem/rust-cache@*"
+  ]
+}
