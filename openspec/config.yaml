@@ -8,10 +8,12 @@ context: |
   Stack
   - Backend: Rust, Cargo workspace, hexagonal architecture:
     domain -> application (ports + services) -> adapters -> app (composition root).
-    axum for REST and SSE, SQLite via sqlx (settings and encrypted secrets).
+    axum for REST and SSE. Settings come from .env for now; SQLite via sqlx
+    (settings and encrypted secrets) is planned with the admin app (DEV-6).
   - Frontend: React, TypeScript (strict), Vite, Tailwind CSS v4 with
-    Jukelight's own vmin-based theme tokens, Figtree bundled. Two apps:
-    kiosk and admin. Nothing is loaded from the internet at runtime.
+    Jukelight's own vmin-based theme tokens, Figtree bundled. The kiosk;
+    an admin app is planned (DEV-6). Nothing is loaded from the internet at
+    runtime.
   - Delivery: one Docker image built from source (multi-stage), a basic
     docker-compose.yml and .env.example. Only the reference host is tested
     (docs/reference-setup.md).
@@ -47,8 +49,11 @@ context: |
     `type(scope): DEV-<n> action verb description`, for example
     `feat(kiosk): DEV-1 show the pause symbol over the artwork`.
     Types: feat, fix, test, refactor, docs, build, ci, chore.
-    Scopes: domain, application, bluos, fake, artwork, api, app, kiosk,
-    docker, ci, openspec, docs.
+    Scopes: domain, application, bluos, music-assistant, fake, artwork,
+    api, app, kiosk, host, docker, ci, openspec, docs.
+  - Pull requests are reviewed by CodeRabbit: ask with `@coderabbitai
+    review`. Its findings are handled like any review: a task in the
+    active change first, then a reply, and the thread resolved.
 
   Writing: plain language. Short sentences, active voice, one term per
   concept.
