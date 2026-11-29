@@ -85,6 +85,37 @@ the pull request by bypassing the rules, which GitHub records, then apply
 apply `main.json` from `main` again with `--method PUT`, so the required
 checks match the jobs that still run.
 
+## Adding or updating an action
+
+Workflows may use only GitHub's own actions and the actions listed in
+[`.github/actions-policy/selected-actions.json`](.github/actions-policy/selected-actions.json),
+and each one must be pinned to a full commit SHA. GitHub refuses any other
+run.
+
+- **Pin** each action to the commit of the release you want, with the
+  release as a comment:
+
+  ```yaml
+  - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+  ```
+
+  Find a release's commit with
+  `git ls-remote --tags https://github.com/OWNER/REPO.git vX.Y.Z` (for an
+  annotated tag, take the line ending in `^{}`).
+- **A new owner** goes on the allowlist: add `OWNER/REPO@*` to
+  `selected-actions.json`. Actions that the new action calls itself must be
+  allowed too. A maintainer applies the file from the pull request's branch
+  before it is merged.
+- **Updating** an action, for example after a Dependabot alert, is a change
+  of its own: new SHA, new comment, and CI must pass.
+
+Maintainers apply the settings with:
+
+```sh
+gh api --method PUT repos/{owner}/{repo}/actions/permissions/selected-actions --input .github/actions-policy/selected-actions.json
+gh api --method PUT repos/{owner}/{repo}/actions/permissions --input .github/actions-policy/permissions.json
+```
+
 ## Keep it private and legal
 
 - **Example values only:** in code, tests, fixtures, docs, issues and pull
