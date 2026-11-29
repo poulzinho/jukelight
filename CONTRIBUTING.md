@@ -111,8 +111,16 @@ run.
   CI must pass. Dependabot doesn't raise alerts for actions pinned to a SHA,
   so the Advisories workflow asks GitHub's advisory database about each
   pinned action, by the release in its comment, once a month. A failed run
-  is emailed to the maintainer and becomes a Linear issue. Run it by hand
-  with `.github/actions-policy/check-advisories.sh`.
+  shows on the repository's Actions tab, and GitHub emails it to the user
+  who created the workflow or last turned it back on, if their Actions email
+  notifications are on (GitHub's Settings → Notifications → Actions). The
+  fix becomes a Linear issue. Run the check by hand with
+  `.github/actions-policy/check-advisories.sh`.
+- **The schedule can stop:** in a public repository, GitHub turns off
+  scheduled workflows after 60 days without activity. `gh workflow list
+  --all` then shows Advisories as `disabled_inactivity`; turn it back on
+  with `gh workflow enable advisories.yml` (or "Enable workflow" on the
+  Actions tab), and run it once with `gh workflow run advisories.yml`.
 
 Maintainers apply the settings in this order (GitHub only accepts the list
 once Actions is limited to selected actions):

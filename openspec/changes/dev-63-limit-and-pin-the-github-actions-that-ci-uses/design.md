@@ -76,8 +76,15 @@ scheduled workflow, `advisories.yml`, runs
 for each pinned action it asks GitHub's advisory database
 (`GET /advisories?ecosystem=actions&affects=<action>@<release>`) by the
 release in its comment, and fails if any advisory applies, or if an action
-has no release comment to check. GitHub emails the failed run to the
-maintainer; the fix becomes a Linear issue and a change of its own.
+has no release comment to check, and reports every affected action. A
+failed run shows on the Actions tab, and GitHub emails it to the user who
+created the workflow or last turned it back on, if their Actions email
+notifications are on. The fix becomes a Linear issue and a change of its
+own. In a public repository GitHub turns off scheduled workflows after 60
+days without activity; `CONTRIBUTING.md` says how to notice
+(`gh workflow list --all`) and turn it back on. A CI step that fails when
+the workflow is off was considered, but needs the `actions: read`
+permission in CI for little gain while the repository is active.
 Actions that a pinned action calls itself (`Swatinem/rust-cache`) are
 pinned by that action and not checked. Alternatives, chosen against by the
 owner: Dependabot version updates (current pins, but pull requests from
