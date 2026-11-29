@@ -78,7 +78,8 @@ pins, but pull requests outside the workflow).
 ### 6. Applied from the pull request's branch, in a safe order
 
 1. Push the pinned `ci.yml`; CI passes with the same code as before.
-2. Apply the selected list, then `permissions.json`.
+2. Apply `permissions.json`, then the selected list at once: GitHub only
+   accepts the list once `allowed_actions` is `selected` (found in 1.4).
 3. Re-run CI on the pull request: all jobs must still pass.
 4. Show a tag reference and an action outside the allowlist are refused,
    on a throwaway branch with a test workflow, deleted afterwards.

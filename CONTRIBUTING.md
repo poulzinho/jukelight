@@ -109,11 +109,12 @@ run.
 - **Updating** an action, for example after a Dependabot alert, is a change
   of its own: new SHA, new comment, and CI must pass.
 
-Maintainers apply the settings with:
+Maintainers apply the settings in this order (GitHub only accepts the list
+once Actions is limited to selected actions):
 
 ```sh
-gh api --method PUT repos/{owner}/{repo}/actions/permissions/selected-actions --input .github/actions-policy/selected-actions.json
 gh api --method PUT repos/{owner}/{repo}/actions/permissions --input .github/actions-policy/permissions.json
+gh api --method PUT repos/{owner}/{repo}/actions/permissions/selected-actions --input .github/actions-policy/selected-actions.json
 ```
 
 ## Keep it private and legal
