@@ -1,0 +1,4 @@
+schema: spec-driven
+created: 2026-11-29
+# CI and repository settings: no requirement changes.
+skip_specs: true
