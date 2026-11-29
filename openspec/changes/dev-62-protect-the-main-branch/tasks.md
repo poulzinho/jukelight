@@ -5,7 +5,7 @@
 - [x] 1.4 Found in CodeRabbit's review: nothing checks `main.json`, so a renamed CI job would block every merge unnoticed. Test first: add `.github/rulesets/check-main.sh` (POSIX sh, `jq`), which fails when the required checks don't match the jobs in `ci.yml` or a rule from decisions 2 to 6 is missing; show it fails on a broken copy, then passes; run it and shellcheck it in CI's Shell job
 - [x] 1.5 Found in CodeRabbit's second review: `check-main.sh` misses a job in `ci.yml` without a `name` (its check would be named after the job's key, and not be required), and a `conditions.ref_name.exclude` that takes `main` out of the ruleset. Test first: show both broken cases pass the current check, then make it fail on a job without a name and on any exclusion
 - [x] 1.6 Found in CodeRabbit's third review: the unnamed-job check skips a job key followed by a comment (`  extra_check: # …`). Test first: show such a job passes the current check, then make the check match keys with a trailing comment
-- [ ] 1.3 Verify: CI green and CodeRabbit's review handled on the pull request
+- [x] 1.3 Verify: CI green and CodeRabbit's review handled on the pull request
 
 ## 2. Apply and check (after the merge, with the owner's approval)
 
