@@ -45,6 +45,10 @@ context: |
   - Every change follows propose -> apply -> verify -> archive. Feedback on
     an active change (review, verify, acceptance, CI) becomes a task in its
     tasks.md first; after the archive it needs a new change.
+  - Sync and archive in the change's own pull request (for a stack, its top
+    layer), and only once the owner has approved it; then wait for CI and
+    merge. A separate pull request only to archive is the fallback for a
+    pull request merged unarchived by mistake.
   - Commits and pull request titles use conventional commits in the form
     `type(scope): DEV-<n> action verb description`, for example
     `feat(kiosk): DEV-1 show the pause symbol over the artwork`.
@@ -99,3 +103,7 @@ rules:
       layer builds and passes CI on its own; order layers bottom-up (for
       example domain, adapters, API, kiosk, delivery). A change small enough
       for one pull request has a single group and no stack."
+    - "Every task finishes before the merge, so the change can be archived in
+      its own pull request. Repository settings are applied from the pull
+      request's branch while it is open. A check that only works once merged
+      is listed as a step after the merge, not as a task."
