@@ -1,0 +1,24 @@
+name: Advisories
+
+# Dependabot doesn't raise alerts for actions pinned to a commit SHA, so
+# this asks GitHub's advisory database about each pinned action once a
+# month (DEV-63). A failed run is emailed to the maintainer; the fix is a
+# change of its own.
+on:
+  schedule:
+    - cron: "17 6 1 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  advisories:
+    name: Advisories for pinned actions
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      # gh is preinstalled on GitHub's Ubuntu runners.
+      - run: .github/actions-policy/check-advisories.sh
+        env:
+          GH_TOKEN: ${{ github.token }}

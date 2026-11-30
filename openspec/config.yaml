@@ -65,6 +65,11 @@ context: |
     rules (for example past a flaky test), which GitHub records.
     Renaming a CI job means renaming its check in main.json too;
     .github/rulesets/check-main.sh checks this in CI.
+  - Workflows use only GitHub's own actions and those allowed in
+    .github/actions-policy/selected-actions.json, each pinned to a full
+    commit SHA with the release as a comment; GitHub refuses anything else.
+    Updating an action is a change of its own. Dependabot doesn't alert on
+    SHA-pinned actions, so the Advisories workflow checks them monthly.
 
   Writing: plain language. Short sentences, active voice, one term per
   concept.
