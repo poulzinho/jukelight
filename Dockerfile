@@ -11,7 +11,7 @@ RUN npm run build
 
 # 2. Rust dependencies, cached separately from Jukelight's own code ----------
 # Same Rust version as rust-toolchain.toml.
-FROM rust:1.93-slim-trixie AS chef
+FROM rust:1.100-slim-trixie AS chef
 RUN cargo install cargo-chef --locked
 WORKDIR /src
 

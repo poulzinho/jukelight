@@ -7,7 +7,7 @@ version = "0.1.0"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/poulzinho/jukelight"
-rust-version = "1.93"
+rust-version = "1.100"
 
 [workspace.dependencies]
 jukelight-domain = { path = "crates/domain" }
