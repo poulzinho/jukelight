@@ -5,4 +5,4 @@
 - [x] 1.3 Use `[workspace.dependencies]` from the crates (decision 3); Cargo reports no warnings
 - [x] 1.4 Drop `build-warnings: ""` in `ci.yml` (decision 4)
 - [x] 1.5 Open the pull request; every CI job passes, including the Docker image and the end-to-end screenshots, and the Rust job shows `CARGO_BUILD_WARNINGS=deny` (done: all 10 checks pass on rustc 1.100.1; the Rust job's steps run with `CARGO_BUILD_WARNINGS: deny`)
-- [ ] 1.6 Verify: CodeRabbit's review handled
+- [x] 1.6 Verify: CodeRabbit's review handled (done: no CodeRabbit findings, merge risk minimal; approved by the owner)
