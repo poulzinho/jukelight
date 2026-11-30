@@ -11,7 +11,7 @@ pub enum DisplayPower {
 
 /// Inputs count as playing for this long after their signal started, unless
 /// configured otherwise: a full CD (at most 80 minutes) and some slack.
-pub const DEFAULT_INPUT_LIMIT: Duration = Duration::from_secs(90 * 60);
+pub const DEFAULT_INPUT_LIMIT: Duration = Duration::from_mins(90);
 
 /// When the display is on: while music plays, and for a grace period after
 /// it stops. An audio input counts as playing only once its signal started,

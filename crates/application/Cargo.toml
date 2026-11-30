@@ -10,7 +10,7 @@ publish = false
 
 [dependencies]
 futures = { version = "0.3.34", default-features = false, features = ["std", "alloc"] }
-jukelight-domain = { version = "0.1.0", path = "../domain" }
+jukelight-domain.workspace = true
 tokio = { version = "1.54.1", features = ["sync", "rt", "macros", "time"] }
 
 [lints]

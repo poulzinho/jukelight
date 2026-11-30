@@ -65,16 +65,14 @@ struct Kiosk;
 fn kiosk_build() -> &'static str {
     static BUILD: OnceLock<String> = OnceLock::new();
     BUILD.get_or_init(|| {
-        Kiosk::get("index.html")
-            .map(|page| {
-                page.metadata.sha256_hash()[..6]
-                    .iter()
-                    .fold(String::new(), |mut hex, byte| {
-                        let _ = write!(hex, "{byte:02x}");
-                        hex
-                    })
-            })
-            .unwrap_or_default()
+        Kiosk::get("index.html").map_or_default(|page| {
+            page.metadata.sha256_hash()[..6]
+                .iter()
+                .fold(String::new(), |mut hex, byte| {
+                    let _ = write!(hex, "{byte:02x}");
+                    hex
+                })
+        })
     })
 }
 

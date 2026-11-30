@@ -14,13 +14,13 @@ path = "src/main.rs"
 
 [dependencies]
 axum = "0.8.9"
-jukelight-adapter-artwork = { version = "0.1.0", path = "../adapter-artwork" }
-jukelight-adapter-bluos = { version = "0.1.0", path = "../adapter-bluos" }
-jukelight-adapter-fake = { version = "0.1.0", path = "../adapter-fake" }
-jukelight-adapter-http = { version = "0.1.0", path = "../adapter-http" }
-jukelight-adapter-music-assistant = { version = "0.1.0", path = "../adapter-music-assistant" }
-jukelight-application = { version = "0.1.0", path = "../application" }
-jukelight-domain = { version = "0.1.0", path = "../domain" }
+jukelight-adapter-artwork.workspace = true
+jukelight-adapter-bluos.workspace = true
+jukelight-adapter-fake.workspace = true
+jukelight-adapter-http.workspace = true
+jukelight-adapter-music-assistant.workspace = true
+jukelight-application.workspace = true
+jukelight-domain.workspace = true
 serde_json = "1.0.154"
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "signal", "time"] }

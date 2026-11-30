@@ -231,7 +231,7 @@ mod input_display_time {
     #[test]
     fn ninety_minutes_by_default() {
         let config = parse(&[("BLUOS_HOST", "192.168.1.40")]).unwrap();
-        assert_eq!(config.input_display_limit, Duration::from_secs(90 * 60));
+        assert_eq!(config.input_display_limit, Duration::from_mins(90));
     }
 
     #[test]

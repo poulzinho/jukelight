@@ -21,10 +21,9 @@ jobs:
       # Installs the version pinned in rust-toolchain.toml, with caching.
       - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
         with:
-          # CI denies warnings with clippy -D warnings, not through the
-          # toolchain action: no RUSTFLAGS, no CARGO_BUILD_WARNINGS.
+          # Warnings are denied by Cargo (CARGO_BUILD_WARNINGS=deny, the
+          # action's default) and clippy -D warnings, not by RUSTFLAGS.
           rustflags: ""
-          build-warnings: ""
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       # Without a kiosk build, a placeholder page is embedded (see adapter-http/build.rs).
@@ -74,10 +73,9 @@ jobs:
       # Installs the version pinned in rust-toolchain.toml, with caching.
       - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
         with:
-          # CI denies warnings with clippy -D warnings, not through the
-          # toolchain action: no RUSTFLAGS, no CARGO_BUILD_WARNINGS.
+          # Warnings are denied by Cargo (CARGO_BUILD_WARNINGS=deny, the
+          # action's default) and clippy -D warnings, not by RUSTFLAGS.
           rustflags: ""
-          build-warnings: ""
       - name: Build the kiosk
         working-directory: web/kiosk
         run: npm ci && npm run build

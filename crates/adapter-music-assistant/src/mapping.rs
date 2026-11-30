@@ -65,8 +65,7 @@ fn speakers(
     let outputs = item
         .and_then(|item| item.streamdetails.as_ref())
         .and_then(|details| details.audio_processing.as_ref())
-        .map(|processing| processing.outputs.as_slice())
-        .unwrap_or_default();
+        .map_or_default(|processing| processing.outputs.as_slice());
     ids.iter()
         .filter_map(|id| by_id(id))
         .map(|player| Speaker {
@@ -389,8 +388,7 @@ fn queue_entry(entry: &api::QueueItem, base_url: &str) -> QueueEntry {
     QueueEntry {
         title: media_item.map_or_else(|| entry.name.clone(), |item| item.name.clone()),
         artists: media_item
-            .map(|item| item.artists.iter().map(|a| a.name.clone()).collect())
-            .unwrap_or_default(),
+            .map_or_default(|item| item.artists.iter().map(|a| a.name.clone()).collect()),
         artwork: image(entry)
             .and_then(|image| image_url(image, base_url, 256))
             .map(ArtworkRef::new),
