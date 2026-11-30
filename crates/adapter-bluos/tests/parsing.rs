@@ -355,7 +355,7 @@ fn playlist_entries_are_decoded() {
 #[test]
 fn status_etag() {
     let status = parse_status(&fixture("qobuz-native-playing", "status.xml")).unwrap();
-    assert!(!status.etag.is_empty());
+    assert_ne!(status.etag, "");
     assert_eq!(status.get("pid"), Some("426"));
 }
 

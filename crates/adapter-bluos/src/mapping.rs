@@ -145,8 +145,7 @@ fn content(
         artists: status
             .get("artist")
             .or(status.get("title2"))
-            .map(|a| vec![a.to_owned()])
-            .unwrap_or_default(),
+            .map_or_default(|a| vec![a.to_owned()]),
         album: status
             .get("album")
             .or(status.get("title3"))

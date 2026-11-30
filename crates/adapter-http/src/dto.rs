@@ -266,14 +266,12 @@ pub fn player_dto(
                 .and_then(|maker| Brand::new(&format!("{}-mark", maker.as_str())))
                 .and_then(|mark| logo_url(Some(&mark), logos)),
         },
-        speakers: content
-            .map(|c| {
-                c.speakers
-                    .iter()
-                    .map(|speaker| speaker_dto(speaker, c.quality.as_ref(), logos))
-                    .collect()
-            })
-            .unwrap_or_default(),
+        speakers: content.map_or_default(|c| {
+            c.speakers
+                .iter()
+                .map(|speaker| speaker_dto(speaker, c.quality.as_ref(), logos))
+                .collect()
+        }),
         outputs: snapshot
             .outputs
             .iter()
@@ -359,8 +357,7 @@ fn signal_dto(content: &Content, logos: &dyn BrandLogos) -> SignalDto {
             .and_then(|delivery| delivery.quality.as_ref())
             .map(|quality| quality_dto(quality, logos)),
         changes: delivery
-            .map(|delivery| delivery.changes.iter().copied().map(change_dto).collect())
-            .unwrap_or_default(),
+            .map_or_default(|delivery| delivery.changes.iter().copied().map(change_dto).collect()),
         hi_res_logo_url: if class == QualityClass::HiRes {
             logo_url(Brand::new("hi-res").as_ref(), logos)
         } else {

@@ -57,7 +57,7 @@ fn nothing_playing_has_no_input() {
 
 #[test]
 fn signal_starts_again() {
-    let changes = detect_changes(&optical(T), &optical(T.plus(Duration::from_secs(30 * 60))));
+    let changes = detect_changes(&optical(T), &optical(T.plus(Duration::from_mins(30))));
     assert_eq!(changes.events, [PlayerEvent::InputChanged]);
     assert!(changes.material);
 }
@@ -127,5 +127,8 @@ fn signal_arrives() {
 
 #[test]
 fn still_waiting() {
-    assert!(detect_changes(&waiting(), &waiting()).events.is_empty());
+    assert_eq!(
+        detect_changes(&waiting(), &waiting()).events,
+        Vec::<PlayerEvent>::new()
+    );
 }
