@@ -75,6 +75,45 @@ agent did, and keeps the check that load cannot break:
   stays as it is: it is measured from the restart, and it has not failed.
   If the 20 runs show it failing, it gets the same treatment.
 
+### 4. Times recorded by the fakes, not by the test (review of PR #61)
+
+A check that something happened too early or too often, measured by when
+the test wakes up, still depends on the test being on time: a late
+wake-up can see a correct off switch as "too early", or a correct fourth
+retry as "too soon". So the fakes record when they are called, with
+`date +%s` next to the call log: the fake `swaymsg` in `switched`, and the
+power command in the backoff test in `$ATTEMPTS`.
+
+- *Plug keeps refusing*: wait for the fourth attempt (after about 7 s),
+  then check the waits between attempts are at least 1, 2 and 4 seconds.
+  Whole seconds are enough: when two moments are at least `n` seconds
+  apart, their whole-second times are too. A fixed 1 s retry fails it.
+- *Backend unreachable*, both tests: the off switch's time is at least
+  2 seconds after a time the test takes before starting the agent. The
+  agent counts the fail-safe from its own start, in whole seconds, so a
+  correct agent always passes; a fail-safe at once fails.
+
+This replaces the checks of decision 3 for these tests ("no fourth within
+3 s", "nothing switched after 1 s"). Load only makes the agent later, so
+these lower bounds can't fail with a correct agent.
+
+Each fake writes the time before the call: a test reads the times once it
+has seen the calls, so they must already be there.
+
+Alternative: millisecond times. macOS's `date` has no `%N`, and whole
+seconds are enough for bounds of 1 to 4 seconds.
+
+### 5. A long silence limit where it isn't tested
+
+Every agent ran with a silence limit of 2 s. A stall of the test run longer
+than that (seen just after the Mac woke from sleep) makes the agent
+reconnect, apply the decision again and add calls the test doesn't
+expect. Only *Silent connection* tests that limit, so it keeps 2 s and the
+other tests use 30 s.
+
+Alternative: accept repeated calls in every test. That would weaken the
+exact checks, such as "heartbeats change nothing".
+
 Negative checks after a fixed sleep (no extra switch from heartbeats, at
 most two silence checks in 5 s, no power-on retry after the decision off)
 stay: load makes the agent do less in that time, not more.
@@ -83,6 +122,10 @@ stay: load makes the agent do less in that time, not more.
 
 - [A broken agent makes a test fail after 10 s instead of 3 s] → Only
   failing runs are slower; acceptable.
+- [The computer sleeps during a run] → The wall clock jumps; after more
+  than 600 s the agent's fail-safe switches off, correctly, and tests that
+  count switches fail. Not a test fault: run long test loops with sleep
+  prevented (`caffeinate -dims` on macOS).
 - [Load could still exceed 10 s] → Not seen; the 20 runs show the margin.
 - [Removing the fail-safe's upper bound ("by 3 s")] → Replaced by a lower
   bound (not before 1 s), which catches a fail-safe that fires at once;
