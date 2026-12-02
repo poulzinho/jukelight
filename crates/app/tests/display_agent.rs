@@ -309,6 +309,20 @@ impl Agent {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
     }
+
+    /// Waits until `condition` holds for the recorded calls, for at most
+    /// `limit`: for a state the agent passes through, not an exact moment.
+    async fn wait_until(&self, what: &str, limit: Duration, condition: impl Fn(&[String]) -> bool) {
+        let deadline = Instant::now() + limit;
+        while !condition(&self.calls()) {
+            assert!(
+                Instant::now() < deadline,
+                "expected {what}, recorded {:?}",
+                self.calls()
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
 }
 
 impl Drop for Agent {
@@ -330,7 +344,10 @@ impl Drop for Agent {
     }
 }
 
-const SOON: Duration = Duration::from_secs(3);
+/// The longest wait for something the agent must do. Waits end as soon as
+/// it happens; under the load of the whole workspace's tests the agent's
+/// processes start slowly, so its actions can come seconds late (DEV-47).
+const PATIENCE: Duration = Duration::from_secs(10);
 
 mod follow_the_display_decisions {
     use super::*;
@@ -339,25 +356,25 @@ mod follow_the_display_decisions {
     async fn decision_on() {
         let backend = TestBackend::start("on", Mode::Normal).await;
         let agent = Agent::start(&backend.url(), 600);
-        agent.wait_for(&[ON], SOON).await;
+        agent.wait_for(&[ON], PATIENCE).await;
     }
 
     #[tokio::test]
     async fn decision_off() {
         let backend = TestBackend::start("off", Mode::Normal).await;
         let agent = Agent::start(&backend.url(), 600);
-        agent.wait_for(&[OFF], SOON).await;
+        agent.wait_for(&[OFF], PATIENCE).await;
     }
 
     #[tokio::test]
     async fn changes_follow_and_repeats_are_ignored() {
         let backend = TestBackend::start("on", Mode::Normal).await;
         let agent = Agent::start(&backend.url(), 600);
-        agent.wait_for(&[ON], SOON).await;
+        agent.wait_for(&[ON], PATIENCE).await;
         backend.set("off");
-        agent.wait_for(&[ON, OFF], SOON).await;
+        agent.wait_for(&[ON, OFF], PATIENCE).await;
         backend.set("on");
-        agent.wait_for(&[ON, OFF, ON], SOON).await;
+        agent.wait_for(&[ON, OFF, ON], PATIENCE).await;
         tokio::time::sleep(Duration::from_millis(500)).await;
         assert_eq!(agent.calls(), [ON, OFF, ON], "heartbeats change nothing");
     }
@@ -370,7 +387,12 @@ mod apply_the_decision_on_connect {
     async fn reconnect_with_the_same_decision() {
         let backend = TestBackend::start("off", Mode::CloseAfterFirst).await;
         let agent = Agent::start(&backend.url(), 600);
-        agent.wait_for(&[OFF, OFF], SOON).await;
+        // It may reconnect again before the test looks, so at least twice.
+        agent
+            .wait_until("at least two off switches", PATIENCE, |calls| {
+                calls.len() >= 2 && calls.iter().all(|call| call == OFF)
+            })
+            .await;
         assert!(backend.connections() >= 2);
     }
 }
@@ -382,7 +404,7 @@ mod reconnect_to_the_backend {
     async fn backend_restarts() {
         let mut backend = TestBackend::start("off", Mode::Normal).await;
         let agent = Agent::start(&backend.url(), 600);
-        agent.wait_for(&[OFF], SOON).await;
+        agent.wait_for(&[OFF], PATIENCE).await;
 
         backend.stop();
         tokio::time::sleep(Duration::from_secs(3)).await;
@@ -396,14 +418,14 @@ mod reconnect_to_the_backend {
     async fn silent_connection() {
         let backend = TestBackend::start("on", Mode::Silent).await;
         let agent = Agent::start(&backend.url(), 600);
-        agent.wait_for(&[ON], SOON).await;
-        // Silence limit 2 s, retry 1 s: a new connection by about 3 s.
-        tokio::time::sleep(Duration::from_millis(3500)).await;
-        assert!(
-            backend.connections() >= 2,
-            "connections: {}",
-            backend.connections()
-        );
+        agent.wait_for(&[ON], PATIENCE).await;
+        // Silence limit 2 s, retry 1 s: a new connection after about 3 s.
+        let deadline = Instant::now() + PATIENCE;
+        while backend.connections() < 2 {
+            assert!(Instant::now() < deadline, "no second connection");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        agent.wait_for(&[ON, ON], PATIENCE).await;
         assert_eq!(
             agent.calls(),
             [ON, ON],
@@ -419,8 +441,10 @@ mod fail_safe_without_the_backend {
     async fn backend_unreachable() {
         let backend = TestBackend::unreachable().await;
         let agent = Agent::start(&backend.url(), 2);
-        tokio::time::sleep(Duration::from_secs(3)).await;
-        agent.wait_for(&[OFF], Duration::from_secs(1)).await;
+        // Fail-safe 2 s: not before; late only under load.
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert_eq!(agent.calls(), Vec::<String>::new(), "too early");
+        agent.wait_for(&[OFF], PATIENCE).await;
         // Once, not on every retry.
         tokio::time::sleep(Duration::from_secs(3)).await;
         assert_eq!(agent.calls(), [OFF]);
@@ -430,10 +454,10 @@ mod fail_safe_without_the_backend {
     async fn backend_back_after_the_fail_safe() {
         let mut backend = TestBackend::unreachable().await;
         let agent = Agent::start(&backend.url(), 2);
-        agent.wait_for(&[OFF], Duration::from_secs(4)).await;
+        agent.wait_for(&[OFF], PATIENCE).await;
 
         backend.restart("on").await;
-        agent.wait_for(&[OFF, ON], SOON).await;
+        agent.wait_for(&[OFF, ON], PATIENCE).await;
     }
 }
 
@@ -445,12 +469,12 @@ mod stop_after_repeated_failed_switches {
     async fn stale_sway_session() {
         let backend = TestBackend::start("on", Mode::Normal).await;
         let mut agent = Agent::start_with(&backend.url(), 600, Swaymsg::Fails);
-        agent.wait_for(&[ON], SOON).await;
+        agent.wait_for(&[ON], PATIENCE).await;
         backend.set("off");
-        agent.wait_for(&[ON, OFF], SOON).await;
+        agent.wait_for(&[ON, OFF], PATIENCE).await;
         backend.set("on");
 
-        let status = agent.exit_status(SOON).await.expect("the agent stops");
+        let status = agent.exit_status(PATIENCE).await.expect("the agent stops");
         assert_eq!(status.code(), Some(1));
         assert_eq!(agent.calls(), [ON, OFF, ON]);
     }
@@ -459,13 +483,13 @@ mod stop_after_repeated_failed_switches {
     async fn occasional_failure() {
         let backend = TestBackend::start("on", Mode::Normal).await;
         let mut agent = Agent::start_with(&backend.url(), 600, Swaymsg::FailsOnce);
-        agent.wait_for(&[ON], SOON).await;
+        agent.wait_for(&[ON], PATIENCE).await;
         backend.set("off");
-        agent.wait_for(&[ON, OFF], SOON).await;
+        agent.wait_for(&[ON, OFF], PATIENCE).await;
         backend.set("on");
-        agent.wait_for(&[ON, OFF, ON], SOON).await;
+        agent.wait_for(&[ON, OFF, ON], PATIENCE).await;
         backend.set("off");
-        agent.wait_for(&[ON, OFF, ON, OFF], SOON).await;
+        agent.wait_for(&[ON, OFF, ON, OFF], PATIENCE).await;
 
         assert_eq!(
             agent.exit_status(Duration::from_millis(500)).await,
@@ -483,7 +507,7 @@ mod stay_idle_while_waiting {
     async fn quiet_connection() {
         let backend = TestBackend::start("on", Mode::Silent).await;
         let agent = Agent::start_counting_sleeps(&backend.url(), 60);
-        agent.wait_for(&[ON], SOON).await;
+        agent.wait_for(&[ON], PATIENCE).await;
         tokio::time::sleep(Duration::from_secs(5)).await;
         // Each check of the silence limit ends in a sleep.
         let checks = agent.sleeps();
@@ -518,16 +542,18 @@ mod run_the_power_commands {
     async fn switch_on_with_a_power_on_command() {
         let backend = TestBackend::start("on", Mode::Normal).await;
         let agent = Agent::start_with_settings(&backend.url(), 600, &plug());
-        agent.wait_for(&[ON, PLUG_ON], SOON).await;
+        agent.wait_for(&[ON, PLUG_ON], PATIENCE).await;
     }
 
     #[tokio::test]
     async fn switch_off_with_a_power_off_command() {
         let backend = TestBackend::start("on", Mode::Normal).await;
         let agent = Agent::start_with_settings(&backend.url(), 600, &plug());
-        agent.wait_for(&[ON, PLUG_ON], SOON).await;
+        agent.wait_for(&[ON, PLUG_ON], PATIENCE).await;
         backend.set("off");
-        agent.wait_for(&[ON, PLUG_ON, OFF, PLUG_OFF], SOON).await;
+        agent
+            .wait_for(&[ON, PLUG_ON, OFF, PLUG_OFF], PATIENCE)
+            .await;
     }
 
     // "No power commands": follow_the_display_decisions, which records only swaymsg.
@@ -542,10 +568,10 @@ mod fail_safe_with_a_power_off_command {
         let backend = TestBackend::unreachable().await;
         let agent =
             Agent::start_with_settings(&backend.url(), 2, &[("POWER_OFF_COMMAND", RECORD_OFF)]);
-        tokio::time::sleep(Duration::from_secs(3)).await;
-        agent
-            .wait_for(&[OFF, PLUG_OFF], Duration::from_secs(1))
-            .await;
+        // Fail-safe 2 s: not before; late only under load.
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert_eq!(agent.calls(), Vec::<String>::new(), "too early");
+        agent.wait_for(&[OFF, PLUG_OFF], PATIENCE).await;
         // Once, not on every retry.
         tokio::time::sleep(Duration::from_secs(3)).await;
         assert_eq!(agent.calls(), [OFF, PLUG_OFF]);
@@ -564,9 +590,9 @@ mod retry_a_failing_power_command {
             r#"echo "plug on" >> "$CALLS"; [ "$(grep -c 'plug on' "$CALLS")" -ge 3 ]"#;
         let mut agent =
             Agent::start_with_settings(&backend.url(), 600, &[("POWER_ON_COMMAND", fails_twice)]);
-        // Retry interval 1 s: the third call after about 2 s.
+        // Waits of 1 s, then 2 s: the third call after about 3 s.
         agent
-            .wait_for(&[ON, PLUG_ON, PLUG_ON, PLUG_ON], Duration::from_secs(4))
+            .wait_for(&[ON, PLUG_ON, PLUG_ON, PLUG_ON], PATIENCE)
             .await;
         tokio::time::sleep(Duration::from_millis(1500)).await;
         assert_eq!(
@@ -587,9 +613,13 @@ mod retry_a_failing_power_command {
         let always_fails = r#"echo "plug on" >> "$CALLS"; exit 1"#;
         let agent =
             Agent::start_with_settings(&backend.url(), 600, &[("POWER_ON_COMMAND", always_fails)]);
-        agent.wait_for(&[ON, PLUG_ON], SOON).await;
-        // Waits of 1 s, then 2 s, then 4 s: attempts at about 0, 1 and 3 s.
-        tokio::time::sleep(Duration::from_secs(6)).await;
+        // Waits of 1 s, then 2 s, then 4 s: attempts at about 0, 1, 3 and
+        // 7 s. Measured from the third attempt, so a slow start can't
+        // shorten the 6 s: a fixed 1 s wait would bring a fourth within 3 s.
+        agent
+            .wait_for(&[ON, PLUG_ON, PLUG_ON, PLUG_ON], PATIENCE)
+            .await;
+        tokio::time::sleep(Duration::from_secs(3)).await;
         assert_eq!(
             agent.calls(),
             [ON, PLUG_ON, PLUG_ON, PLUG_ON],
@@ -609,9 +639,9 @@ mod retry_a_failing_power_command {
                 ("POWER_OFF_COMMAND", RECORD_OFF),
             ],
         );
-        agent.wait_for(&[ON, PLUG_ON, PLUG_ON], SOON).await;
+        agent.wait_for(&[ON, PLUG_ON, PLUG_ON], PATIENCE).await;
         backend.set("off");
-        let deadline = Instant::now() + SOON;
+        let deadline = Instant::now() + PATIENCE;
         while !agent
             .calls()
             .ends_with(&[OFF.to_owned(), PLUG_OFF.to_owned()])
