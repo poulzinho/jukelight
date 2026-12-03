@@ -9,7 +9,7 @@ Goldberg Variations*.
 When the kiosk changes, render the card again from the repository's root:
 
 ```sh
-(cd web/kiosk && npm ci && npm run build)
+(cd web/kiosk && npm ci && npx playwright install chromium && npm run build)
 cargo build
 node .github/social-preview/render.mjs
 ```

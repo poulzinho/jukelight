@@ -5,6 +5,7 @@
 //
 // Usage, from the repository's root: node .github/social-preview/render.mjs
 import { spawn } from 'node:child_process'
+import { createServer } from 'node:net'
 import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
@@ -31,9 +32,19 @@ const upNext = [
   'Variatio 5 a 1 ovvero 2 Clav.',
 ]
 
-async function waitForBackend() {
+/** Fails if something already listens on the port: it isn't our backend. */
+async function assertPortFree() {
+  await new Promise((resolve, reject) => {
+    const server = createServer()
+    server.once('error', () => reject(new Error(`port ${PORT} is in use; stop what listens there`)))
+    server.listen(PORT, '0.0.0.0', () => server.close(resolve))
+  })
+}
+
+async function waitForBackend(backend) {
   const deadline = Date.now() + 15_000
   while (Date.now() < deadline) {
+    if (backend.exitCode !== null) throw new Error(`the backend stopped (exit code ${backend.exitCode})`)
     try {
       const response = await fetch(`${base}/api/v1/player`)
       // Ready once the fake player is online and playing.
@@ -49,8 +60,10 @@ async function waitForBackend() {
   throw new Error('the fake player did not start playing')
 }
 
+await assertPortFree()
 const workDir = mkdtempSync(join(tmpdir(), 'jukelight-social-preview-'))
-// The fake "classical" scenario of the e2e tests: example player and
+// The backend listens on all interfaces, as it always does, for the few
+// seconds the rendering takes. The fake "classical" scenario of the e2e tests: example player and
 // speakers; the album replaces its track, queue and art below.
 const backend = spawn(join(root, 'target', 'debug', 'jukelight'), [], {
   env: {
@@ -63,9 +76,10 @@ const backend = spawn(join(root, 'target', 'debug', 'jukelight'), [], {
   },
   stdio: 'inherit',
 })
-const browser = await chromium.launch()
+let browser
 try {
-  const player = await waitForBackend()
+  browser = await chromium.launch()
+  const player = await waitForBackend(backend)
   player.track = { title: `${work}Aria`, artists: performer, album: 'Open Goldberg Variations' }
   player.position = { elapsed: 100, duration: 299, observedAt: Date.now() }
   player.queue = upNext.map((title) => ({ title: work + title, artists: performer, artUrl: player.artUrl }))
@@ -135,7 +149,10 @@ try {
   await card.screenshot({ path: join(here, 'social-preview.png') })
   console.log(`wrote ${join(here, 'social-preview.png')}`)
 } finally {
-  await browser.close()
-  backend.kill()
-  rmSync(workDir, { recursive: true, force: true })
+  try {
+    await browser?.close()
+  } finally {
+    backend.kill()
+    rmSync(workDir, { recursive: true, force: true })
+  }
 }
