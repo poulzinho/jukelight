@@ -7,5 +7,5 @@
 - [x] 1.7 CodeRabbit: the code of conduct in British spelling, with the change noted under "Attribution"; the design says so (decision 3)
 - [x] 1.8 CodeRabbit: decision 2 records the alternatives to forms only
 - [x] 1.9 CodeRabbit: a non-personal contact address, declined: the owner chose the alias of the already-public commit address (decision 3)
-- [ ] 1.5 Open the pull request; every CI job passes
-- [ ] 1.6 Verify: CodeRabbit's review handled
+- [x] 1.5 Open the pull request; every CI job passes (done: all checks pass on 4fc4e39)
+- [x] 1.6 Verify: CodeRabbit's review handled (done: four findings: three fixed, the contact address kept, which CodeRabbit accepted; no new findings, merge risk minimal; approved by the owner)
