@@ -18,5 +18,5 @@
 - [x] 1.15 Repeat 1.7 and 1.8 with these changes (with `caffeinate`, so the Mac doesn't sleep during the runs) (done: the five broken agents still fail their tests; 20 of 20 runs pass with `caffeinate -dims`, 2026-12-03. Earlier loops failed only around the Mac sleeping: after 16 minutes asleep the agent's 600 s fail-safe switches off, correctly)
 - [x] 1.19 CodeRabbit: *plug keeps refusing* accepts a fifth attempt before the test looks (decision 2)
 - [x] 1.20 CodeRabbit: the fail-safe tests measure from the agent's recorded start, not from before the test launches it, so a slow launch can't hide a fail-safe that fires at once (decision 4) (done: the five broken agents still fail their tests; 20 of 20 runs pass)
-- [ ] 1.9 Open the pull request; every CI job passes
-- [ ] 1.10 Verify: CodeRabbit's review handled
+- [x] 1.9 Open the pull request; every CI job passes (done: all checks pass on 2ea1f27)
+- [x] 1.10 Verify: CodeRabbit's review handled (done: two rounds, five findings fixed and resolved; no actionable comments on 2ea1f27, merge risk minimal; approved by the owner)
