@@ -1,0 +1,4 @@
+schema: spec-driven
+created: 2026-12-03
+# Repository image and its source: no requirement changes.
+skip_specs: true
