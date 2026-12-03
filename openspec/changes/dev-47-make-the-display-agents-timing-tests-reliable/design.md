@@ -89,7 +89,9 @@ power command in the backoff test in `$ATTEMPTS`.
   Whole seconds are enough: when two moments are at least `n` seconds
   apart, their whole-second times are too. A fixed 1 s retry fails it.
 - *Backend unreachable*, both tests: the off switch's time is at least
-  2 seconds after a time the test takes before starting the agent. The
+  2 seconds after the agent's start, which a one-line wrapper records with
+  `date +%s` just before it runs the script (a time taken by the test
+  before launching it would let a slow launch hide an early switch). The
   agent counts the fail-safe from its own start, in whole seconds, so a
   correct agent always passes; a fail-safe at once fails.
 

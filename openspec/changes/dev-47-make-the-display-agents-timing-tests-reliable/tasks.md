@@ -16,5 +16,7 @@
 - [x] 1.17 Tests that don't test the silence limit use 30 s, so a stalled run can't make the agent reconnect and switch again (the 20 runs found an extra "on" twice) (decision 5)
 - [x] 1.18 Each agent starts in an empty directory, so a directory left by a killed run can't add old times; the connection check reports the calls and times it saw
 - [x] 1.15 Repeat 1.7 and 1.8 with these changes (with `caffeinate`, so the Mac doesn't sleep during the runs) (done: the five broken agents still fail their tests; 20 of 20 runs pass with `caffeinate -dims`, 2026-12-03. Earlier loops failed only around the Mac sleeping: after 16 minutes asleep the agent's 600 s fail-safe switches off, correctly)
+- [x] 1.19 CodeRabbit: *plug keeps refusing* accepts a fifth attempt before the test looks (decision 2)
+- [x] 1.20 CodeRabbit: the fail-safe tests measure from the agent's recorded start, not from before the test launches it, so a slow launch can't hide a fail-safe that fires at once (decision 4) (done: the five broken agents still fail their tests; 20 of 20 runs pass)
 - [ ] 1.9 Open the pull request; every CI job passes
 - [ ] 1.10 Verify: CodeRabbit's review handled

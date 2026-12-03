@@ -267,8 +267,13 @@ impl Agent {
                 .unwrap();
         }
         let path = format!("{}:{system_path}", dir.display());
+        // Records the agent's start just before it runs, for the fail-safe
+        // checks: the agent starts its fail-safe period right after.
         let child = Command::new("sh")
+            .arg("-c")
+            .arg(r#"date +%s > "$STARTED"; exec sh "$0""#)
             .arg(script)
+            .env("STARTED", dir.join("started"))
             .envs(settings.iter().copied())
             .env("CALLS", &calls)
             .env("ATTEMPTS", dir.join("attempts"))
@@ -312,7 +317,8 @@ impl Agent {
     }
 
     /// The Unix times, in whole seconds, written to the file `name` in the
-    /// agent's directory: `switched` by the fake `swaymsg`, `attempts` by a
+    /// agent's directory: `started` just before the agent runs, `switched` by
+    /// the fake `swaymsg`, `attempts` by a
     /// power command that writes `date +%s >> "$ATTEMPTS"`, each before its
     /// call. Times the fakes record don't depend on when the test wakes up.
     fn times(&self, name: &str) -> Vec<u64> {
@@ -376,14 +382,6 @@ impl Drop for Agent {
         let _ = self.child.wait();
         let _ = std::fs::remove_dir_all(&self.dir);
     }
-}
-
-/// Now, in whole Unix seconds, like `date +%s`.
-fn unix_seconds() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_secs()
 }
 
 /// The silence limit of the tests that don't test it: long enough that a
@@ -490,10 +488,11 @@ mod fail_safe_without_the_backend {
     use super::*;
 
     /// The fail-safe of 2 s switched off no earlier than 2 s after the
-    /// agent started. The agent counts from its own start in whole seconds,
-    /// at or after `started`, so a correct agent's whole-second difference
-    /// is at least 2; load only makes it larger.
-    pub(super) fn assert_fail_safe_not_early(agent: &Agent, started: u64) {
+    /// agent started. The agent starts its period, in whole seconds, just
+    /// after its recorded start, so a correct agent's whole-second
+    /// difference is at least 2; load only makes it larger.
+    pub(super) fn assert_fail_safe_not_early(agent: &Agent) {
+        let started = agent.times("started")[0];
         let switched = agent.times("switched");
         assert!(
             switched[0] >= started + 2,
@@ -505,10 +504,9 @@ mod fail_safe_without_the_backend {
     #[tokio::test]
     async fn backend_unreachable() {
         let backend = TestBackend::unreachable().await;
-        let started = unix_seconds();
         let agent = Agent::start(&backend.url(), 2);
         agent.wait_for(&[OFF], PATIENCE).await;
-        assert_fail_safe_not_early(&agent, started);
+        assert_fail_safe_not_early(&agent);
         // Once, not on every retry.
         tokio::time::sleep(Duration::from_secs(3)).await;
         assert_eq!(agent.calls(), [OFF]);
@@ -631,11 +629,10 @@ mod fail_safe_with_a_power_off_command {
     #[tokio::test]
     async fn backend_unreachable_with_a_power_off_command() {
         let backend = TestBackend::unreachable().await;
-        let started = unix_seconds();
         let agent =
             Agent::start_with_settings(&backend.url(), 2, &[("POWER_OFF_COMMAND", RECORD_OFF)]);
         agent.wait_for(&[OFF, PLUG_OFF], PATIENCE).await;
-        assert_fail_safe_not_early(&agent, started);
+        assert_fail_safe_not_early(&agent);
         // Once, not on every retry.
         tokio::time::sleep(Duration::from_secs(3)).await;
         assert_eq!(agent.calls(), [OFF, PLUG_OFF]);
@@ -681,8 +678,11 @@ mod retry_a_failing_power_command {
         // 7 s, so 3 in the first 6 s. Checked with the times the command
         // records: moments at least n s apart are also at least n whole
         // seconds apart, and load only makes the waits longer.
+        // At least: a fifth attempt may come before the test looks.
         agent
-            .wait_for(&[ON, PLUG_ON, PLUG_ON, PLUG_ON, PLUG_ON], PATIENCE * 2)
+            .wait_until("on, then 4 power-on attempts", PATIENCE * 2, |calls| {
+                calls.len() >= 5 && calls[0] == ON && calls[1..].iter().all(|c| c == PLUG_ON)
+            })
             .await;
         let attempts = agent.times("attempts");
         let waits: Vec<u64> = attempts.windows(2).map(|w| w[1] - w[0]).collect();
