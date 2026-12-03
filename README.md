@@ -185,8 +185,9 @@ values before committing.
 
 ## Contributing and security
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for how changes are made, and
-[SECURITY.md](SECURITY.md) for how to report a vulnerability.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for how changes are made,
+[SECURITY.md](SECURITY.md) for how to report a vulnerability, and the
+[code of conduct](CODE_OF_CONDUCT.md).
 
 ## Trademarks
 

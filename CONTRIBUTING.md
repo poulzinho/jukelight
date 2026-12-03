@@ -4,10 +4,13 @@ Thanks for your interest in Jukelight. Bug reports, ideas and pull requests
 are welcome. Please read this first: the project has a few rules that keep
 it safe to publish.
 
+Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md).
+
 ## Ask before you build
 
-For anything bigger than a small fix, open an issue first and describe what
-you'd like to change and why. Jukelight is tested on one reference setup
+For anything bigger than a small fix, open an issue first (the bug report and
+feature request forms ask for what's needed) and describe what you'd like
+to change and why. Jukelight is tested on one reference setup
 (see [docs/reference-setup.md](docs/reference-setup.md)); say if yours is
 different.
 

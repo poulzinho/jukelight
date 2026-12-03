@@ -1,0 +1,31 @@
+name: Feature request
+description: An idea for the screen, the backend or the setup.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the idea. For anything bigger than a small change, say what you'd like and why before you build it (see [CONTRIBUTING.md](https://github.com/poulzinho/jukelight/blob/main/CONTRIBUTING.md)). Please use example values only, never your own addresses, device names or tokens.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What would you like to do?
+      description: The problem or the wish, from what you see on the screen or need in your setup.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How could Jukelight do it?
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives you've considered
+  - type: input
+    id: setup
+    attributes:
+      label: Your setup
+      description: Source, player and screen, if it matters.
+      placeholder: Music Assistant, a speaker group, portrait screen
