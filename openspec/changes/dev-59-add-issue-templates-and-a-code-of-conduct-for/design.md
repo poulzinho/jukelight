@@ -27,10 +27,19 @@ and tokens with example values". Logs go in a field rendered as code.
 links to the repository's private vulnerability reporting, as
 `SECURITY.md` asks.
 
+Alternatives: keep blank issues (anyone can skip the privacy reminder and
+the questions a bug report needs); a Markdown template beside the forms
+(its text is easy to delete). Forms only fit: every report in this project
+so far needed the source, the player and the logs, and the required
+checkbox is the one place to stop a pasted home address or token.
+
 ### 3. Contributor Covenant 2.1, verbatim
 
-The most widely used code of conduct, which GitHub recognises. Its text
-stays as published (in American English); only the contact is filled in:
+The most widely used code of conduct, which GitHub recognises. Its
+wording stays as published; it is adapted to British spelling (behaviour,
+colour, sexualised, apologising), as the repository's documentation is,
+and the change is noted under "Attribution", as its licence (CC BY 4.0)
+asks. The contact is filled in:
 `paul.gualotuna.dev+conduct@gmail.com`, an alias of the owner's commit
 address, which is already public, so reports can be filtered (owner's
 choice).
