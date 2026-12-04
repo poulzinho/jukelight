@@ -48,7 +48,8 @@ Dark background with one soft glow; the icon (dark palette, inlined from
 name; the line "A now-playing screen for BluOS players and Music
 Assistant", a second line, and labels "Open source", "MIT",
 "Self-hosted"; the kiosk screenshot in a frame on the right. Everything
-stays at least 72 px from the edges. Font: Figtree, as in the kiosk.
+stays at least 88 px from the edges, outside GitHub's recommended 40 pt
+(80 px) border. Font: Figtree, as in the kiosk.
 
 ## Risks / Trade-offs
 
