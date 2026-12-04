@@ -1,0 +1,46 @@
+<!doctype html>
+<!-- Jukelight's social preview, 1280 × 640 px. render.mjs fills in the
+     icon and the kiosk screenshot, then takes the picture. -->
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  @font-face {
+    font-family: Figtree;
+    src: url(figtree.woff2) format("woff2");
+    font-weight: 300 900;
+  }
+  html, body { margin: 0; }
+  .card {
+    width: 1280px; height: 640px; position: relative; overflow: hidden;
+    font-family: Figtree; color: #f5f5fa;
+    background: radial-gradient(900px 600px at 100% 50%, #1a1d3a 0%, transparent 70%), #0b0c12;
+  }
+  /* Everything stays at least 88 px from the edges: GitHub recommends a
+     40 pt (80 px) border, as some sites crop. */
+  .left { position: absolute; left: 88px; top: 88px; bottom: 88px; width: 470px; display: flex; flex-direction: column; }
+  .brand { display: flex; align-items: center; gap: 20px; }
+  .brand span { font-size: 56px; font-weight: 700; letter-spacing: -.015em; }
+  h1 { margin: auto 0 0; font-size: 40px; line-height: 1.18; font-weight: 600; letter-spacing: -.01em; }
+  p { margin: 18px 0 0; font-size: 23px; line-height: 1.45; color: #a3a7bc; }
+  .meta { margin-top: auto; display: flex; gap: 10px; }
+  .meta span { font-size: 17px; color: #c9ccdb; padding: 7px 14px; border: 1px solid #2a2d42; border-radius: 999px; background: #12141f; }
+  .screen {
+    position: absolute; left: 600px; top: 153px; width: 592px; height: 333px; border-radius: 14px; overflow: hidden;
+    box-shadow: 0 0 0 1px rgba(255,255,255,.10), 0 30px 80px rgba(0,0,0,.55), 0 0 60px rgba(34,211,238,.10);
+  }
+  .screen img { width: 100%; height: 100%; display: block; }
+</style>
+</head>
+<body>
+<div class="card">
+  <div class="left">
+    <div class="brand"><!-- ICON --><span>Jukelight</span></div>
+    <h1>A now-playing screen for BluOS players and Music&nbsp;Assistant</h1>
+    <p>Artwork, the signal path and what&rsquo;s up next, on a wall-mounted display.</p>
+    <div class="meta"><span>Open source</span><span>MIT</span><span>Self-hosted</span></div>
+  </div>
+  <div class="screen"><img src="kiosk.png" alt=""></div>
+</div>
+</body>
+</html>
