@@ -155,7 +155,7 @@ describe('settings page', () => {
   it('speaker names and the output speaker', async () => {
     const backend = await settingsPage()
     await user().click(await screen.findByRole('button', { name: 'Add a speaker' }))
-    await user().type(screen.getByLabelText('Name Music Assistant shows'), 'Example Portable Speaker')
+    await user().type(screen.getByLabelText('Name in Music Assistant'), 'Example Portable Speaker')
     await user().type(screen.getByLabelText('Your name'), 'Kitchen')
     await user().type(screen.getByLabelText("Speaker on the player's output"), 'Example Speaker')
     await user().click(screen.getByRole('button', { name: 'Save' }))

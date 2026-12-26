@@ -62,5 +62,5 @@ export default function App() {
     )
   }
   if (justSetUp) return <Done onContinue={() => setJustSetUp(false)} />
-  return <SettingsPage onLoggedOut={load} />
+  return <SettingsPage playerSet={setup.player} onLoggedOut={load} />
 }

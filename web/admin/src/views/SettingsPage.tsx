@@ -1,6 +1,6 @@
 import { type FormEvent, useEffect, useState } from 'react'
 import { api, type PlayerAddress, type Settings } from '../api.ts'
-import { Button, Field, Notice, Page, Section, Value } from '../components/ui.tsx'
+import { Button, Field, Notice, Page, RowInput, Section, Value } from '../components/ui.tsx'
 import { errorMessage, fieldErrors } from '../errors.ts'
 import { t } from '../messages/t.ts'
 import { PlayerPicker } from './PlayerPicker.tsx'
@@ -30,7 +30,14 @@ function address(player: PlayerAddress): string {
   return player.port === 11000 ? player.host : `${player.host}:${player.port}`
 }
 
-export function SettingsPage({ onLoggedOut }: { onLoggedOut: () => void }) {
+/** `playerSet`: the setup state's word; set without a stored player, it is a fake one. */
+export function SettingsPage({
+  playerSet,
+  onLoggedOut,
+}: {
+  playerSet: boolean
+  onLoggedOut: () => void
+}) {
   const [settings, setSettings] = useState<Settings | null>(null)
   const [form, setForm] = useState<Form | null>(null)
   const [changingPlayer, setChangingPlayer] = useState(false)
@@ -107,12 +114,14 @@ export function SettingsPage({ onLoggedOut }: { onLoggedOut: () => void }) {
     })
 
   return (
-    <Page title={t('settingsTitle')}>
-      <div className="mb-6 flex justify-end">
+    <Page
+      title={t('settingsTitle')}
+      actions={
         <Button variant="secondary" onClick={() => void logOut()}>
           {t('logOut')}
         </Button>
-      </div>
+      }
+    >
       {notice && <Notice kind={notice.kind}>{notice.text}</Notice>}
       {settings && form && (
         <>
@@ -124,6 +133,7 @@ export function SettingsPage({ onLoggedOut }: { onLoggedOut: () => void }) {
             ) : (
               <p className="mb-4">{t('noPlayer')}</p>
             )}
+            {playerSet && !settings.player && <Notice kind="info">{t('fakePlayer')}</Notice>}
             {changingPlayer ? (
               <>
                 <PlayerPicker onChoose={choosePlayer} />
@@ -165,32 +175,31 @@ export function SettingsPage({ onLoggedOut }: { onLoggedOut: () => void }) {
 
             <Section title={t('speakersSection')}>
               <p className="mb-4 text-sm text-muted">{t('speakerNamesHint')}</p>
+              {form.names.length > 0 && (
+                <div className="mb-2 grid grid-cols-[1fr_1fr_auto] gap-2 text-sm font-medium">
+                  <span>{t('reportedName')}</span>
+                  <span>{t('yourName')}</span>
+                  <span className="sr-only">{t('removeName')}</span>
+                </div>
+              )}
               {form.names.map((row, index) => (
-                <div key={index} className="mb-2 flex items-end gap-2">
-                  <div className="flex-1">
-                    <Field
-                      label={t('reportedName')}
-                      value={row.reported}
-                      onChange={(event) => setRow(index, { reported: event.target.value })}
-                    />
-                  </div>
-                  <div className="flex-1">
-                    <Field
-                      label={t('yourName')}
-                      value={row.name}
-                      onChange={(event) => setRow(index, { name: event.target.value })}
-                    />
-                  </div>
-                  <div className="mb-4">
-                    <Button
-                      variant="secondary"
-                      onClick={() =>
-                        setForm({ ...form, names: form.names.filter((_, i) => i !== index) })
-                      }
-                    >
-                      {t('removeName')}
-                    </Button>
-                  </div>
+                <div key={index} className="mb-2 grid grid-cols-[1fr_1fr_auto] gap-2">
+                  <RowInput
+                    label={t('reportedName')}
+                    value={row.reported}
+                    onChange={(event) => setRow(index, { reported: event.target.value })}
+                  />
+                  <RowInput
+                    label={t('yourName')}
+                    value={row.name}
+                    onChange={(event) => setRow(index, { name: event.target.value })}
+                  />
+                  <Button
+                    variant="secondary"
+                    onClick={() => setForm({ ...form, names: form.names.filter((_, i) => i !== index) })}
+                  >
+                    {t('removeName')}
+                  </Button>
                 </div>
               ))}
               {fields['speakerNames'] && (

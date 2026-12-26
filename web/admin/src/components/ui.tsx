@@ -6,11 +6,25 @@ export function Value({ children }: { children: ReactNode }) {
   return <span data-value="">{children}</span>
 }
 
-export function Page({ title, step, children }: { title: string; step?: string; children: ReactNode }) {
+export function Page({
+  title,
+  step,
+  actions,
+  children,
+}: {
+  title: string
+  step?: string
+  /** Shown beside the title, for example "Log out". */
+  actions?: ReactNode
+  children: ReactNode
+}) {
   return (
     <main className="mx-auto max-w-xl px-6 py-12">
       {step && <p className="mb-2 text-sm text-muted">{step}</p>}
-      <h1 className="mb-6 text-3xl font-semibold">{title}</h1>
+      <div className="mb-6 flex items-center justify-between gap-4">
+        <h1 className="text-3xl font-semibold">{title}</h1>
+        {actions}
+      </div>
       {children}
     </main>
   )
@@ -57,6 +71,17 @@ export function Field({ label, hint, error, ...input }: FieldProps) {
         </p>
       )}
     </div>
+  )
+}
+
+/** An input labelled for screen readers only, for rows under headings. */
+export function RowInput({ label, ...input }: InputHTMLAttributes<HTMLInputElement> & { label: string }) {
+  return (
+    <input
+      aria-label={label}
+      className="w-full min-w-0 rounded-lg border border-line bg-page px-3 py-2 text-white focus:border-accent focus:outline-none"
+      {...input}
+    />
   )
 }
 
