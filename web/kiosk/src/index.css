@@ -21,6 +21,12 @@
   --text-next-artist: 2.2vmin;
   --text-clock: 16vmin;
   --text-idle: 3vmin;
+  /* The "Set me up" screen. */
+  --text-setup-title: 9vmin;
+  --text-setup-step: 4.4vmin;
+  --text-setup-text: 3vmin;
+  --text-setup-address: 3.6vmin;
+  --text-setup-code: 11vmin;
 
   --spacing-page-y: 8vmin;
   --spacing-page-x: 7vw;

@@ -314,6 +314,15 @@ test('stopped shows the idle screen', async ({ page }) => {
   await expect(page.getByTestId('device-signature')).toContainText('Bluesound')
   await expect(page.getByTestId('device-signature')).toContainText('Example Player')
   await expect(page.getByRole('timer')).toBeVisible()
+  // No admin yet, and this browser is on Jukelight's machine: the line to
+  // finish setup, with the code (spec: "Upgraded install, idle").
+  const finish = page.getByTestId('finish-setup')
+  await expect(finish).toContainText('Finish setup at http://')
+  await expect(finish).toContainText('· code ')
+  const line = await finish.boundingBox()
+  const viewport = page.viewportSize()!
+  expect(line!.x).toBeGreaterThanOrEqual(0)
+  expect(line!.x + line!.width).toBeLessThanOrEqual(viewport.width)
   await screenshot(page, 'stopped')
 })
 

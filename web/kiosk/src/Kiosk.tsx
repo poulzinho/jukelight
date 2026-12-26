@@ -1,12 +1,13 @@
-import type { Player } from './api'
+import type { Player, Setup } from './api'
 import { Artwork } from './components/Artwork'
 import { Backdrop } from './components/Backdrop'
 import { ConnectionIndicator } from './components/ConnectionIndicator'
 import { DeviceSignature } from './components/DeviceSignature'
-import { IdleScreen } from './components/IdleScreen'
+import { type FinishSetup, IdleScreen } from './components/IdleScreen'
 import { InputScreen } from './components/InputScreen'
 import { Dim, PauseSymbol } from './components/PauseOverlay'
 import { Progress, ProgressSlot } from './components/Progress'
+import { SetMeUpScreen } from './components/SetMeUpScreen'
 import { SignalDiagram } from './components/SignalDiagram'
 import { TextSwap } from './components/TextSwap'
 import { TrackInfo } from './components/TrackInfo'
@@ -18,15 +19,40 @@ interface Props {
   player: Player | null
   connection: Connection
   clockOffsetMs: number
+  /** The setup state; `null` until known, then the usual screens. */
+  setup?: Setup | null
+}
+
+/** "Set me up" while no player is set: not one stored, nor a fake one. */
+function needsSetUp(setup: Setup | null | undefined): setup is Setup {
+  return Boolean(
+    setup && (setup.state === 'needs-player' || (setup.state === 'needs-admin' && !setup.player)),
+  )
+}
+
+/** On an install upgraded without an admin yet: where to finish setup. */
+function finishSetupOf(setup: Setup | null | undefined): FinishSetup | null {
+  if (!setup || setup.state !== 'needs-admin' || !setup.player) return null
+  const address = setup.addresses[0]
+  return address ? { address, code: setup.code } : null
 }
 
 /** The kiosk screen for one snapshot. */
-export function Kiosk({ player, connection, clockOffsetMs }: Props) {
+export function Kiosk({ player, connection, clockOffsetMs, setup = null }: Props) {
   const indicator =
     connection === 'lost' ? 'Reconnecting…' : player && !player.online ? 'Player offline' : null
   const playing = Boolean(player?.track) && player?.state !== 'stopped'
   // The idle screen keeps the default colours.
   useAlbumColours(playing ? (player?.palette ?? null) : null)
+
+  if (needsSetUp(setup)) {
+    return (
+      <>
+        <SetMeUpScreen setup={setup} />
+        {indicator === 'Reconnecting…' && <ConnectionIndicator message={indicator} />}
+      </>
+    )
+  }
 
   return (
     <>
@@ -35,7 +61,7 @@ export function Kiosk({ player, connection, clockOffsetMs }: Props) {
       ) : player?.track && playing ? (
         <PlayingScreen player={player} track={player.track} clockOffsetMs={clockOffsetMs} />
       ) : (
-        <IdleScreen />
+        <IdleScreen finishSetup={finishSetupOf(setup)} />
       )}
       {/* On the playing screen the streamer card names the player; elsewhere the signature does. */}
       {player && !(player.track && playing && !player.input) && <DeviceSignature device={player.device} />}
