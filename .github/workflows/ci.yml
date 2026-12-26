@@ -94,6 +94,10 @@ jobs:
       - name: Run the screenshot tests
         working-directory: web/kiosk
         run: npm run e2e
+      # The admin app's own Playwright may need another browser build.
+      - name: Install Chromium for the admin app
+        working-directory: web/admin
+        run: npx playwright install chromium
       - name: Run the admin app's screenshot tests
         working-directory: web/admin
         run: npm run e2e

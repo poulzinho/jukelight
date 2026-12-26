@@ -62,6 +62,7 @@
 - [x] 3.5 Add Playwright screenshots of each view (fresh setup, player step, settings, a refused value) against the backend with a fake player; verify with `npx playwright test` in `web/admin`
 - [x] 3.6 Add the admin build stage to the `Dockerfile`; in CI, check the admin app in the web job, rename it "Web apps (lint, typecheck, tests)" together with its check in `.github/rulesets/main.json`, and take the admin screenshots in the e2e job; verify with `.github/rulesets/check-main.sh` and a green CI run (the renamed check is applied with `--method PUT` just before layer 3 merges, as `CONTRIBUTING.md` describes: a step at merge time)
 - [x] 3.8 Found while applying (3.1): the commit scopes had none for the admin app; add `admin` to the scopes in `openspec/config.yaml`
+- [x] 3.9 Found in CI (3.7): the e2e job had no browser for the admin app's Playwright, and CodeQL flagged its test password made with `Math.random()`; install Chromium for it too, and make the password with `randomUUID()`
 - [ ] 3.7 Verify the layer (as 1.9, plus the admin app's lint, typecheck and tests); open the pull request and verify CI is green
 
 ## 4. The "Set me up" screen, docs and acceptance (stack layer 4, DEV-74: kiosk, docs, reference host)

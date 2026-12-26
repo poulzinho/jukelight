@@ -1,7 +1,9 @@
+import { randomUUID } from 'node:crypto'
 import { type Page, expect, test } from '@playwright/test'
 import { type Backend, startBackend } from './backend.ts'
 
-const PASSWORD = `e2e-${Math.random().toString(36).slice(2)}`
+// Made at run time, from the system's random numbers.
+const PASSWORD = randomUUID()
 
 async function screenshot(page: Page, name: string) {
   const project = test.info().project.name
