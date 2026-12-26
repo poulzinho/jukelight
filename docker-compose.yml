@@ -12,8 +12,11 @@ services:
     environment:
       # Optional: JUKELIGHT_DEVICE=fake:<scenario> runs without a player.
       JUKELIGHT_DEVICE: ${JUKELIGHT_DEVICE:-}
-    ports:
-      - "${HTTP_PORT:-8080}:${HTTP_PORT:-8080}"
+    # Host networking: Jukelight finds players on the network (mDNS
+    # doesn't cross Docker's bridge), and tells the kiosk's own browser on
+    # this machine from the rest, to show it the setup code. It listens on
+    # HTTP_PORT (8080 unless .env says otherwise) on the host itself.
+    network_mode: host
     volumes:
       # Jukelight's settings (see docs/reference-setup.md). Keep this volume
       # when you update: removing it means setting Jukelight up again.
