@@ -139,3 +139,13 @@ fn waiting_for_a_signal_is_not_active() {
     };
     assert!(!policy().is_active(&player, NOW));
 }
+
+/// Spec: display-control, "On until a player is set" (the policy's part).
+#[test]
+fn waiting_for_setup_is_always_on() {
+    let waiting = policy().waiting_for_setup(true);
+    assert!(waiting.is_waiting_for_setup());
+    assert_eq!(waiting.decide(Some(60 * MINUTE)), DisplayPower::On);
+    assert_eq!(waiting.remaining(Some(60 * MINUTE)), None);
+    assert!(!policy().is_waiting_for_setup());
+}
