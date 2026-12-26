@@ -122,10 +122,41 @@ fn player_address_with_a_scheme_or_path() {
         "http://192.168.1.40",
         "192.168.1.40/Status",
         "example player",
+        "192.168.1.40:11000",
+        "example-player.local:11000",
+        "[192.168.1.40]",
     ] {
         let refused = PlayerAddress::new(host, 11000).unwrap_err();
-        assert_eq!(refused.field, SettingField::PlayerAddress, "{host}");
+        assert_eq!(
+            refused.fields()[0].field,
+            SettingField::PlayerAddress,
+            "{host}"
+        );
     }
+}
+
+#[test]
+fn ipv6_addresses() {
+    for host in ["fd00::40", "[fd00::40]", " [fd00::40] "] {
+        let address = PlayerAddress::new(host, 11000).unwrap();
+        assert_eq!(address.host(), "fd00::40", "{host}");
+    }
+}
+
+/// Found in review (#64): both parts of a player are refused at once.
+#[test]
+fn empty_host_and_port_zero() {
+    let refused = Settings::default()
+        .change(SettingsChange {
+            player: Some(Some((String::new(), 0))),
+            ..SettingsChange::default()
+        })
+        .unwrap_err();
+    let fields: Vec<_> = refused.fields().iter().map(|f| f.field).collect();
+    assert_eq!(
+        fields,
+        [SettingField::PlayerAddress, SettingField::PlayerPort]
+    );
 }
 
 #[test]
@@ -171,6 +202,35 @@ fn too_long_a_speaker_name() {
         .unwrap_err();
     assert_eq!(refused.fields()[0].field, SettingField::SpeakerNames);
     assert!(refused.to_string().starts_with("speaker names: "));
+}
+
+/// Found in review (#64): a refusal never repeats a value, so it can be logged.
+#[test]
+fn refusals_name_no_speaker() {
+    for name in [" ".to_owned(), "x".repeat(65)] {
+        let refused = Settings::default()
+            .change(SettingsChange {
+                speaker_names: Some(names(&[("Example Portable Speaker", &name)])),
+                ..SettingsChange::default()
+            })
+            .unwrap_err();
+        assert!(!refused.to_string().contains("Example"), "{refused}");
+    }
+}
+
+/// Found in review (#64): the reported name is the lookup key, kept as is.
+#[test]
+fn reported_name_with_spaces() {
+    let settings = Settings::default()
+        .change(SettingsChange {
+            speaker_names: Some(names(&[(" Example Speaker", " Kitchen ")])),
+            ..SettingsChange::default()
+        })
+        .unwrap();
+    assert_eq!(
+        settings.speaker_names(),
+        &names(&[(" Example Speaker", "Kitchen")])
+    );
 }
 
 #[test]

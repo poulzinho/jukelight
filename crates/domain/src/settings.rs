@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::fmt;
+use std::net::Ipv6Addr;
 use std::time::Duration;
 
 /// The longest setting in minutes: one day.
@@ -57,7 +58,8 @@ pub enum SettingField {
     OutputSpeaker,
 }
 
-/// One refused value: the setting and why.
+/// One refused value: the setting and why. The reason never repeats a
+/// value, so it may be logged: a speaker's name or an address is personal.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RefusedField {
     pub field: SettingField,
@@ -117,7 +119,7 @@ impl Settings {
             match player.map(|(host, port)| PlayerAddress::new(&host, port)) {
                 None => next.player = None,
                 Some(Ok(address)) => next.player = Some(address),
-                Some(Err(field)) => refused.push(field),
+                Some(Err(fields)) => refused.extend(fields.fields),
             }
         }
         if let Some(minutes) = change.grace_minutes {
@@ -154,35 +156,46 @@ impl Settings {
 }
 
 impl PlayerAddress {
-    /// A host name or IP address, without a scheme, path or spaces, and a
-    /// port from 1 to 65535. Trims the host.
-    pub fn new(host: &str, port: u16) -> Result<Self, RefusedField> {
+    /// A host name, an IPv4 address or an IPv6 address (with or without
+    /// brackets), without a port, scheme, path or spaces; and a port from 1
+    /// to 65535. Trims the host and keeps an IPv6 address without brackets.
+    /// Refuses every invalid part.
+    pub fn new(host: &str, port: u16) -> Result<Self, Refused> {
+        let mut refused = Vec::new();
         let host = host.trim();
+        let unbracketed = host
+            .strip_prefix('[')
+            .and_then(|host| host.strip_suffix(']'))
+            .unwrap_or(host);
+        let ipv6 = unbracketed.parse::<Ipv6Addr>().is_ok();
         if host.is_empty() {
-            return Err(refuse(SettingField::PlayerAddress, "required"));
-        }
-        if host.len() > MAX_HOST_CHARS
-            || host.contains(char::is_whitespace)
-            || host.contains(['/', '?', '#', '@'])
-            || host.contains("://")
+            refused.push(refuse(SettingField::PlayerAddress, "required"));
+        } else if !ipv6
+            && (host.len() > MAX_HOST_CHARS
+                || host.contains(char::is_whitespace)
+                || host.contains(['/', '?', '#', '@', ':', '[', ']']))
         {
-            return Err(refuse(
+            refused.push(refuse(
                 SettingField::PlayerAddress,
-                "a host name or IP address, without http:// or a path",
+                "a host name or IP address, without a port, http:// or a path",
             ));
         }
         if port == 0 {
-            return Err(refuse(
+            refused.push(refuse(
                 SettingField::PlayerPort,
                 "expected a port number from 1 to 65535",
             ));
         }
+        if !refused.is_empty() {
+            return Err(Refused { fields: refused });
+        }
         Ok(Self {
-            host: host.to_owned(),
+            host: if ipv6 { unbracketed } else { host }.to_owned(),
             port,
         })
     }
 
+    /// The host name or IP address, an IPv6 address without brackets.
     pub fn host(&self) -> &str {
         &self.host
     }
@@ -260,29 +273,25 @@ fn speaker_names(
             &format!("at most {MAX_SPEAKER_NAMES}"),
         ));
     }
+    // The reported name stays as reported: it is the key the speaker's
+    // name is looked up by. Only your name is trimmed.
     names
         .into_iter()
         .map(|(reported, name)| {
-            let reported = reported.trim();
-            let name = name.trim();
-            if reported.is_empty() {
+            if reported.trim().is_empty() {
                 return Err(refuse(
                     SettingField::SpeakerNames,
                     "a speaker's reported name is required",
                 ));
             }
-            match name.chars().count() {
-                0 => Err(refuse(
+            let name = name.trim();
+            if (1..=MAX_NAME_CHARS).contains(&name.chars().count()) {
+                Ok((reported, name.to_owned()))
+            } else {
+                Err(refuse(
                     SettingField::SpeakerNames,
-                    &format!("a name for \"{reported}\" is required"),
-                )),
-                n if n > MAX_NAME_CHARS => Err(refuse(
-                    SettingField::SpeakerNames,
-                    &format!(
-                        "the name for \"{reported}\" has more than {MAX_NAME_CHARS} characters"
-                    ),
-                )),
-                _ => Ok((reported.to_owned(), name.to_owned())),
+                    &format!("every name needs 1 to {MAX_NAME_CHARS} characters"),
+                ))
             }
         })
         .collect()
