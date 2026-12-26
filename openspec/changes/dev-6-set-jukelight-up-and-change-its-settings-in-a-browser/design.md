@@ -219,6 +219,11 @@ addresses (`if-addrs`, already used by `mdns-sd`), with `HTTP_PORT`.
   notes and docs say so.
 - [mDNS doesn't cross VLANs or some mesh Wi-Fi] → Typing an address stays
   in the wizard.
+- [Jukelight's mDNS search shares port 5353 with the host's Avahi; and on
+  macOS the firewall keeps an unsigned binary from hearing the network,
+  so discovery can't be checked on a Mac (found while applying 2.5)] →
+  Checked on the reference host (task 2.6); typing an address always
+  works.
 
 ## Migration Plan
 
