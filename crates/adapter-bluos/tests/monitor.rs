@@ -333,3 +333,106 @@ async fn subwoofer_switched_off_during_a_long_poll() {
         switched.elapsed()
     );
 }
+
+/// Found in review (#64): dropping the stream stops the polling at once, even
+/// in the middle of a poll, so a player Jukelight switched away from is no
+/// longer asked. The player here answers `/SyncStatus`, the first request
+/// of a poll, after 300 ms; the stream is dropped while it waits.
+#[tokio::test]
+async fn dropping_the_stream_stops_asking() {
+    let requests = Arc::new(Mutex::new(Vec::<String>::new()));
+    let log = |name: &'static str, requests: Arc<Mutex<Vec<String>>>| {
+        move || {
+            requests.lock().unwrap().push(name.into());
+            async move { std::fs::read_to_string(fixture_path("qobuz-native-playing", name)).unwrap() }
+        }
+    };
+    let slow_sync = {
+        let requests = Arc::clone(&requests);
+        move || {
+            let requests = Arc::clone(&requests);
+            async move {
+                requests.lock().unwrap().push("syncstatus.xml".into());
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                std::fs::read_to_string(fixture_path("qobuz-native-playing", "syncstatus.xml"))
+                    .unwrap()
+            }
+        }
+    };
+    let app = Router::new()
+        .route("/SyncStatus", get(slow_sync))
+        .route("/Status", get(log("status.xml", Arc::clone(&requests))))
+        .route("/Playlist", get(log("playlist.xml", Arc::clone(&requests))));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    let snapshots = monitor(port, fast_timing()).snapshots();
+    // The poll starts and waits for /SyncStatus.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(requests.lock().unwrap().len(), 1, "the poll has started");
+
+    drop(snapshots);
+    tokio::time::sleep(Duration::from_millis(800)).await;
+
+    assert_eq!(
+        *requests.lock().unwrap(),
+        ["syncstatus.xml"],
+        "the player was asked after the stream was dropped"
+    );
+}
+
+/// Found in review (#64): an IPv6 address is bracketed in the player's URL.
+#[test]
+fn base_urls() {
+    use jukelight_adapter_bluos::base_url;
+    assert_eq!(base_url("192.168.1.40", 11000), "http://192.168.1.40:11000");
+    assert_eq!(
+        base_url("example-player.local", 11000),
+        "http://example-player.local:11000"
+    );
+    assert_eq!(base_url("fd00::40", 11000), "http://[fd00::40]:11000");
+}
+
+#[tokio::test]
+async fn follows_a_player_at_an_ipv6_address() {
+    let Ok(listener) = tokio::net::TcpListener::bind("[::1]:0").await else {
+        return; // No IPv6 on this machine.
+    };
+    let port = listener.local_addr().unwrap().port();
+    let app = Router::new()
+        .route(
+            "/Status",
+            get(|| async {
+                std::fs::read_to_string(fixture_path("qobuz-native-playing", "status.xml")).unwrap()
+            }),
+        )
+        .route(
+            "/SyncStatus",
+            get(|| async {
+                std::fs::read_to_string(fixture_path("qobuz-native-playing", "syncstatus.xml"))
+                    .unwrap()
+            }),
+        )
+        .route(
+            "/Playlist",
+            get(|| async {
+                std::fs::read_to_string(fixture_path("qobuz-native-playing", "playlist.xml"))
+                    .unwrap()
+            }),
+        );
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let monitor = BluosMonitor::new(
+        &BluosConfig {
+            host: "::1".into(),
+            port,
+        },
+        Arc::new(FixedClock::at(0)),
+    )
+    .with_timing(fast_timing());
+    let snapshot = tokio::time::timeout(Duration::from_secs(5), monitor.snapshots().next())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(snapshot.online);
+}

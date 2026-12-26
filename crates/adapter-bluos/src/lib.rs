@@ -5,4 +5,4 @@ mod monitor;
 pub mod parse;
 
 pub use mapping::{is_native, to_device_snapshot};
-pub use monitor::{BluosConfig, BluosMonitor, Timing};
+pub use monitor::{BluosConfig, BluosMonitor, Timing, base_url};
