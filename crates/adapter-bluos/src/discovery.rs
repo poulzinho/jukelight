@@ -10,6 +10,7 @@ use futures::future::BoxFuture;
 use jukelight_application::{FoundPlayer, PlayerDiscovery, PlayerProbe, ProbeError, ProbedPlayer};
 use jukelight_domain::PlayerAddress;
 
+use crate::base_url;
 use crate::parse::parse_sync_status;
 
 /// The service BluOS players announce.
@@ -127,7 +128,7 @@ impl PlayerProbe for BluosProbe {
         address: &PlayerAddress,
     ) -> BoxFuture<'static, Result<ProbedPlayer, ProbeError>> {
         let client = self.client.clone();
-        let url = format!("http://{}:{}/SyncStatus", address.host(), address.port());
+        let url = format!("{}/SyncStatus", base_url(address.host(), address.port()));
         async move {
             let response = client
                 .get(url)

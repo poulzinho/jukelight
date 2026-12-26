@@ -210,6 +210,7 @@ mod setup_state {
         let response = send(&fixture().api, KIOSK, get("/api/v1/setup", None)).await;
         assert_eq!(response.status, StatusCode::OK);
         assert_eq!(response.body["state"], "needs-admin");
+        assert_eq!(response.body["player"], false);
         assert_eq!(
             response.body["addresses"],
             json!([
@@ -271,6 +272,7 @@ mod setup_state {
         .await;
         let response = send(&fixture.api, KIOSK, get("/api/v1/setup", None)).await;
         assert_eq!(response.body["state"], "ready");
+        assert_eq!(response.body["player"], true);
         assert!(response.body.get("code").is_none());
     }
 }

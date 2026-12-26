@@ -16,7 +16,18 @@ use tokio::sync::watch;
 
 const START_MS: u64 = 1_000_000_000_000;
 const MINUTE_MS: u64 = 60_000;
-const PASSWORD: &str = "example-password";
+/// Test passwords are made at run time, never written in the code.
+static PASSWORD: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| random_password(16));
+
+/// A password of `length` random letters and digits.
+fn random_password(length: usize) -> String {
+    let mut bytes = vec![0u8; length];
+    getrandom::fill(&mut bytes).unwrap();
+    bytes
+        .iter()
+        .map(|byte| char::from(b'a' + byte % 26))
+        .collect()
+}
 const OWNER: IpAddr = IpAddr::V4(Ipv4Addr::new(192, 168, 1, 20));
 const OTHER: IpAddr = IpAddr::V4(Ipv4Addr::new(192, 168, 1, 30));
 
@@ -56,7 +67,7 @@ fn fresh() -> Fixture {
 fn new_admin(code: Option<String>) -> NewAdmin {
     NewAdmin {
         username: "admin".into(),
-        password: PASSWORD.into(),
+        password: PASSWORD.clone(),
         code,
     }
 }
@@ -277,7 +288,7 @@ mod create_the_admin {
                     OTHER,
                     &NewAdmin {
                         username: "other".into(),
-                        password: "another-password".into(),
+                        password: random_password(16),
                         code,
                     },
                 )
@@ -297,7 +308,7 @@ mod create_the_admin {
                 OWNER,
                 &NewAdmin {
                     username: "admin".into(),
-                    password: "123456789".into(),
+                    password: random_password(9),
                     code: Some(code),
                 },
             )
@@ -317,7 +328,7 @@ mod create_the_admin {
                     OWNER,
                     &NewAdmin {
                         username: username.into(),
-                        password: PASSWORD.into(),
+                        password: PASSWORD.clone(),
                         code: Some(code.clone()),
                     },
                 )
@@ -335,7 +346,7 @@ mod create_the_admin {
             .create_admin(OWNER, &new_admin(Some(code)))
             .unwrap();
         let stored = fixture.repository.admin().unwrap().unwrap();
-        assert!(!stored.password_hash.contains(PASSWORD));
+        assert!(!stored.password_hash.contains(PASSWORD.as_str()));
         assert!(
             stored.password_hash.starts_with("$argon2id$"),
             "{}",
@@ -376,7 +387,7 @@ mod login_and_sessions {
     #[test]
     fn log_in() {
         let fixture = with_admin();
-        let session = fixture.service.login(OWNER, "admin", PASSWORD).unwrap();
+        let session = fixture.service.login(OWNER, "admin", &PASSWORD).unwrap();
         assert_eq!(session.token.len(), 64);
         assert!(
             !format!("{session:?}").contains(&session.token),
@@ -393,11 +404,11 @@ mod login_and_sessions {
         let fixture = with_admin();
         let wrong_password = fixture
             .service
-            .login(OWNER, "admin", "wrong-password")
+            .login(OWNER, "admin", &random_password(16))
             .unwrap_err();
         let unknown_user = fixture
             .service
-            .login(OWNER, "nobody", PASSWORD)
+            .login(OWNER, "nobody", &PASSWORD)
             .unwrap_err();
         assert!(matches!(wrong_password, AdminError::WrongCredentials));
         assert_eq!(wrong_password.to_string(), unknown_user.to_string());
@@ -407,24 +418,27 @@ mod login_and_sessions {
     fn too_many_failures() {
         let fixture = with_admin();
         for _ in 0..5 {
-            let _ = fixture.service.login(OTHER, "admin", "wrong-password");
+            let _ = fixture.service.login(OTHER, "admin", &random_password(16));
         }
-        let error = fixture.service.login(OTHER, "admin", PASSWORD).unwrap_err();
+        let error = fixture
+            .service
+            .login(OTHER, "admin", &PASSWORD)
+            .unwrap_err();
         assert_eq!(
             error.to_string(),
             "too many attempts; try again in a minute"
         );
         // Another address isn't affected.
-        fixture.service.login(OWNER, "admin", PASSWORD).unwrap();
+        fixture.service.login(OWNER, "admin", &PASSWORD).unwrap();
         // A minute later, the right password works again.
         fixture.clock.set(START_MS + MINUTE_MS + 1);
-        fixture.service.login(OTHER, "admin", PASSWORD).unwrap();
+        fixture.service.login(OTHER, "admin", &PASSWORD).unwrap();
     }
 
     #[test]
     fn log_out() {
         let fixture = with_admin();
-        let session = fixture.service.login(OWNER, "admin", PASSWORD).unwrap();
+        let session = fixture.service.login(OWNER, "admin", &PASSWORD).unwrap();
         fixture.service.logout(&session.token).unwrap();
         assert_eq!(fixture.service.check(&session.token).unwrap(), None);
     }
@@ -432,7 +446,7 @@ mod login_and_sessions {
     #[test]
     fn session_expires() {
         let fixture = with_admin();
-        let session = fixture.service.login(OWNER, "admin", PASSWORD).unwrap();
+        let session = fixture.service.login(OWNER, "admin", &PASSWORD).unwrap();
         fixture.clock.set(START_MS + 30 * 24 * 60 * MINUTE_MS - 1);
         assert!(fixture.service.check(&session.token).unwrap().is_some());
         fixture
@@ -450,7 +464,7 @@ mod login_and_sessions {
     #[test]
     fn only_the_tokens_hash_is_stored() {
         let fixture = with_admin();
-        let session = fixture.service.login(OWNER, "admin", PASSWORD).unwrap();
+        let session = fixture.service.login(OWNER, "admin", &PASSWORD).unwrap();
         assert_eq!(
             fixture.repository.session_expiry(&session.token).unwrap(),
             None

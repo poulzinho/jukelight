@@ -31,10 +31,13 @@ pub enum SetupState {
     Ready,
 }
 
-/// The setup state, and the setup code when the asker may see it.
+/// The setup state, whether a player is set, and the setup code when the
+/// asker may see it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SetupView {
     pub state: SetupState,
+    /// Whether a player is set (a fake player counts).
+    pub player: bool,
     pub code: Option<String>,
 }
 
@@ -142,7 +145,11 @@ impl AdminService {
             (true, false) => SetupState::NeedsPlayer,
             (true, true) => SetupState::Ready,
         };
-        Ok(SetupView { state, code })
+        Ok(SetupView {
+            state,
+            player,
+            code,
+        })
     }
 
     /// Creates the admin and logs it in: with the current code, or without

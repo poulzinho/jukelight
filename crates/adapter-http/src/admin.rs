@@ -62,6 +62,9 @@ pub fn admin_router(api: AdminApi) -> Router {
 #[derive(Serialize)]
 struct SetupDto<'a> {
     state: &'static str,
+    /// Whether a player is set: the kiosk can't tell from the snapshot
+    /// before a set player reports.
+    player: bool,
     addresses: &'a [String],
     #[serde(skip_serializing_if = "Option::is_none")]
     code: Option<String>,
@@ -81,6 +84,7 @@ async fn setup_state(
                 SetupState::NeedsPlayer => "needs-player",
                 SetupState::Ready => "ready",
             },
+            player: view.player,
             addresses: &api.addresses,
             code: view.code,
         })),
@@ -324,7 +328,7 @@ async fn test_player(
     let address = match PlayerAddress::new(&player.host, player.port.unwrap_or(DEFAULT_PLAYER_PORT))
     {
         Ok(address) => address,
-        Err(refused) => return refused_fields(std::slice::from_ref(&refused)),
+        Err(refused) => return refused_fields(refused.fields()),
     };
     match api.probe.probe(&address).await {
         Ok(probed) => no_store(Json(ProbedDto {
