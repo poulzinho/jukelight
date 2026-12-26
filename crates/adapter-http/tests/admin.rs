@@ -745,7 +745,12 @@ mod admin_app_files {
         let content_type = header(header::CONTENT_TYPE);
         let cache = header(header::CACHE_CONTROL);
         let body = response.into_body().collect().await.unwrap().to_bytes();
-        (status, String::from_utf8_lossy(&body).into_owned(), content_type, cache)
+        (
+            status,
+            String::from_utf8_lossy(&body).into_owned(),
+            content_type,
+            cache,
+        )
     }
 
     #[tokio::test]

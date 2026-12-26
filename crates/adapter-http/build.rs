@@ -13,8 +13,16 @@ fn main() -> io::Result<()> {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").map_err(io::Error::other)?);
     let out_dir = PathBuf::from(env::var("OUT_DIR").map_err(io::Error::other)?);
     println!("cargo::rerun-if-changed=build.rs");
-    embed(&manifest_dir.join("../../web/kiosk/dist"), &out_dir.join("kiosk"), KIOSK_PLACEHOLDER)?;
-    embed(&manifest_dir.join("../../web/admin/dist"), &out_dir.join("admin"), ADMIN_PLACEHOLDER)
+    embed(
+        &manifest_dir.join("../../web/kiosk/dist"),
+        &out_dir.join("kiosk"),
+        KIOSK_PLACEHOLDER,
+    )?;
+    embed(
+        &manifest_dir.join("../../web/admin/dist"),
+        &out_dir.join("admin"),
+        ADMIN_PLACEHOLDER,
+    )
 }
 
 /// Copies the app built in `dist` to `target`, or writes `placeholder` as
