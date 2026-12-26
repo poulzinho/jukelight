@@ -1,0 +1,95 @@
+//! The settings repository contract against SQLite, and what only a file
+//! can show: settings survive reopening, the schema is versioned, and a
+//! folder that can't be written is reported.
+
+#![allow(clippy::unwrap_used, clippy::expect_used)] // tests may panic on bad test data
+
+use jukelight_adapter_sqlite::{DATABASE_FILE, Database, OpenError};
+use jukelight_application::SettingsRepository;
+use jukelight_application::testing::contract::settings_repository_contract;
+use jukelight_domain::{Settings, SettingsChange};
+
+#[test]
+fn sqlite_settings_meet_the_contract() {
+    let folder = tempfile::tempdir().unwrap();
+    settings_repository_contract(&Database::open(folder.path()).unwrap());
+}
+
+#[test]
+fn settings_survive_reopening() {
+    let folder = tempfile::tempdir().unwrap();
+    let settings = Settings::default()
+        .change(SettingsChange {
+            player: Some(Some(("192.168.1.40".into(), 11000))),
+            grace_minutes: Some(5),
+            ..SettingsChange::default()
+        })
+        .unwrap();
+    Database::open(folder.path())
+        .unwrap()
+        .save(&settings)
+        .unwrap();
+
+    let reopened = Database::open(folder.path()).unwrap();
+
+    assert_eq!(reopened.load().unwrap(), Some(settings));
+    assert!(folder.path().join(DATABASE_FILE).is_file());
+}
+
+#[test]
+fn reopening_keeps_the_schema() {
+    let folder = tempfile::tempdir().unwrap();
+    let first = Database::open(folder.path())
+        .unwrap()
+        .schema_version()
+        .unwrap();
+    let second = Database::open(folder.path())
+        .unwrap()
+        .schema_version()
+        .unwrap();
+    assert!(first >= 1);
+    assert_eq!(first, second);
+}
+
+#[test]
+fn a_missing_folder_is_reported() {
+    let folder = tempfile::tempdir().unwrap();
+    let missing = folder.path().join("missing");
+    let error = Database::open(&missing).unwrap_err();
+    assert!(matches!(error, OpenError::Folder { .. }), "{error:?}");
+    assert!(error.to_string().contains("missing"), "{error}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_read_only_folder_is_reported() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(folder.path(), std::fs::Permissions::from_mode(0o500)).unwrap();
+    let result = Database::open(folder.path());
+    std::fs::set_permissions(folder.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(
+        matches!(result, Err(OpenError::Folder { .. })),
+        "{:?}",
+        result.err()
+    );
+}
+
+#[test]
+fn a_damaged_document_is_an_error_not_settings() {
+    let folder = tempfile::tempdir().unwrap();
+    drop(Database::open(folder.path()).unwrap());
+    let connection = rusqlite::Connection::open(folder.path().join(DATABASE_FILE)).unwrap();
+    connection
+        .execute(
+            "INSERT INTO settings (id, version, document) VALUES (1, 1, '{\"graceMinutes\": 2000}')",
+            [],
+        )
+        .unwrap();
+    drop(connection);
+
+    let error = Database::open(folder.path()).unwrap().load().unwrap_err();
+
+    assert!(error.to_string().contains("damaged"), "{error}");
+}

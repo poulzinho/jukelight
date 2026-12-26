@@ -1,55 +1,67 @@
-//! Configuration from environment variables. Invalid configuration stops
-//! the process at start, with a message naming the variable; only an invalid
-//! `SPEAKER_NAMES` is a warning, so a typo in a name never stops the kiosk.
+//! Configuration from environment variables. Two kinds:
+//!
+//! - Start-up settings (`HTTP_PORT`, `LOG_LEVEL`, `DATA_DIR`,
+//!   `BRAND_ASSETS_DIR`, `JUKELIGHT_DEVICE`, `MA_URL`, `MA_TOKEN`): read at
+//!   every start. An invalid one stops the process, with a message naming
+//!   the variable.
+//! - The seed (`BLUOS_HOST`, `BLUOS_PORT`, `DISPLAY_GRACE_MINUTES`,
+//!   `INPUT_DISPLAY_MINUTES`, `SPEAKER_NAMES`, `PLAYER_OUTPUT_NAME`): imported
+//!   into the stored settings on the first start only, then changed in the
+//!   admin app. An invalid value is skipped with a warning, so an old `.env`
+//!   never stops the upgrade.
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::time::Duration;
 
 use jukelight_adapter_fake::SCENARIOS;
 use jukelight_adapter_music_assistant::{ClaimRule, MusicAssistantConfig, Token};
+use jukelight_domain::{DEFAULT_PLAYER_PORT, MAX_MINUTES, Settings, SettingsChange};
 
 const LOG_LEVELS: [&str; 5] = ["trace", "debug", "info", "warn", "error"];
-const DEFAULT_GRACE_MINUTES: u64 = 10;
-/// A full CD (at most 80 minutes) and some slack.
-const DEFAULT_INPUT_DISPLAY_MINUTES: u64 = 90;
 /// Where the container finds the user's logos (`./brand-assets`, mounted).
 const DEFAULT_BRAND_ASSETS: &str = "/brand-assets";
-/// One day, for any setting in minutes.
-const MAX_MINUTES: u64 = 1440;
+/// Where the container keeps its database (the `jukelight-data` volume).
+const DEFAULT_DATA_DIR: &str = "/data";
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum DeviceConfig {
-    Bluos { host: String, port: u16 },
-    Fake { scenario: String },
-}
+/// The seed variables, each with the setting the admin app now changes.
+pub const SEED_VARIABLES: [(&str, &str); 6] = [
+    ("BLUOS_HOST", "the player"),
+    ("BLUOS_PORT", "the player"),
+    ("DISPLAY_GRACE_MINUTES", "the grace period"),
+    ("INPUT_DISPLAY_MINUTES", "the audio input limit"),
+    ("SPEAKER_NAMES", "the speaker names"),
+    ("PLAYER_OUTPUT_NAME", "the output speaker"),
+];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
-    pub device: DeviceConfig,
+    /// `JUKELIGHT_DEVICE=fake:<scenario>`: a scripted player instead of the
+    /// stored one, which stays unchanged.
+    pub fake_device: Option<String>,
     pub http_port: u16,
     pub log_level: String,
-    /// How long the display stays on after playback stops.
-    pub display_grace: Duration,
-    /// How long an audio input counts as playing after its signal started.
-    pub input_display_limit: Duration,
+    /// The folder with the database (`DATA_DIR`).
+    pub data_dir: PathBuf,
     /// `None`: Music Assistant streams show as plain streams.
     pub music_assistant: Option<MusicAssistantConfig>,
     /// The folder with the user's brand logos; without it, no logos.
     pub brand_assets: PathBuf,
-    /// Your names for speakers, by the name Music Assistant shows
-    /// (`SPEAKER_NAMES`, a JSON object); empty when unset or invalid.
-    pub speaker_names: HashMap<String, String>,
-    /// The speaker plugged into the player's output (`PLAYER_OUTPUT_NAME`).
-    pub player_output_name: Option<String>,
-    /// Problems that don't stop the process, logged once logging is set up.
+    /// The settings to store on the first start.
+    pub seed: Seed,
+}
+
+/// The settings found in the environment, for the first start.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Seed {
+    pub settings: Settings,
+    /// Values skipped as invalid, by variable name; never a value itself.
     pub warnings: Vec<String>,
+    /// The seed variables that are set, to say they're ignored later.
+    pub set: Vec<&'static str>,
 }
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
-    #[error("{0} is required (the address of your BluOS player, e.g. 192.168.1.40)")]
-    Missing(&'static str),
     #[error("{set} is set but {missing} is not; set both or neither")]
     Incomplete {
         set: &'static str,
@@ -72,11 +84,9 @@ impl Config {
     pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Result<Self, ConfigError> {
         let get = |key: &str| lookup(key).filter(|value| !value.trim().is_empty());
 
-        let device = match get("JUKELIGHT_DEVICE") {
+        let fake_device = match get("JUKELIGHT_DEVICE") {
             Some(value) => match value.strip_prefix("fake:") {
-                Some(scenario) if SCENARIOS.contains(&scenario) => DeviceConfig::Fake {
-                    scenario: scenario.to_owned(),
-                },
+                Some(scenario) if SCENARIOS.contains(&scenario) => Some(scenario.to_owned()),
                 Some(_) => {
                     return Err(invalid(
                         "JUKELIGHT_DEVICE",
@@ -92,10 +102,7 @@ impl Config {
                     ));
                 }
             },
-            None => DeviceConfig::Bluos {
-                host: get("BLUOS_HOST").ok_or(ConfigError::Missing("BLUOS_HOST"))?,
-                port: port("BLUOS_PORT", get("BLUOS_PORT"), 11000)?,
-            },
+            None => None,
         };
 
         let log_level = get("LOG_LEVEL")
@@ -109,66 +116,120 @@ impl Config {
             ));
         }
 
-        let mut warnings = Vec::new();
-        let names = get("SPEAKER_NAMES").and_then(|value| match speaker_names(&value) {
-            Ok(names) => Some(names),
-            Err(error) => {
-                warnings.push(format!(
-                    "SPEAKER_NAMES is not a JSON object of names ({error}); the reported names are shown"
-                ));
-                None
-            }
-        });
-
         Ok(Self {
-            device,
+            fake_device,
             http_port: port("HTTP_PORT", get("HTTP_PORT"), 8080)?,
             log_level,
-            display_grace: minutes(
-                "DISPLAY_GRACE_MINUTES",
-                get("DISPLAY_GRACE_MINUTES"),
-                DEFAULT_GRACE_MINUTES,
-            )?,
-            input_display_limit: minutes(
-                "INPUT_DISPLAY_MINUTES",
-                get("INPUT_DISPLAY_MINUTES"),
-                DEFAULT_INPUT_DISPLAY_MINUTES,
-            )?,
+            data_dir: PathBuf::from(get("DATA_DIR").unwrap_or_else(|| DEFAULT_DATA_DIR.into())),
             music_assistant: music_assistant(get("MA_URL"), get("MA_TOKEN"))?,
             brand_assets: PathBuf::from(
                 get("BRAND_ASSETS_DIR").unwrap_or_else(|| DEFAULT_BRAND_ASSETS.into()),
             ),
-            speaker_names: names.unwrap_or_default(),
-            player_output_name: get("PLAYER_OUTPUT_NAME").map(|name| name.trim().to_owned()),
-            warnings,
+            seed: Seed::from_lookup(get),
         })
+    }
+}
+
+impl Seed {
+    /// Each seed variable on its own, so one invalid value skips only
+    /// itself.
+    fn from_lookup(get: impl Fn(&str) -> Option<String>) -> Self {
+        let mut seed = Self {
+            settings: Settings::default(),
+            warnings: Vec::new(),
+            set: SEED_VARIABLES
+                .iter()
+                .map(|(key, _)| *key)
+                .filter(|key| get(key).is_some())
+                .collect(),
+        };
+
+        if let Some(host) = get("BLUOS_HOST") {
+            let port = match get("BLUOS_PORT") {
+                None => DEFAULT_PLAYER_PORT,
+                Some(value) => match value.trim().parse::<u16>() {
+                    Ok(port) if port > 0 => port,
+                    _ => {
+                        seed.warnings.push(format!(
+                            "BLUOS_PORT is not a port number from 1 to 65535; port {DEFAULT_PLAYER_PORT} is used"
+                        ));
+                        DEFAULT_PLAYER_PORT
+                    }
+                },
+            };
+            seed.apply(
+                "BLUOS_HOST",
+                "no player is set",
+                SettingsChange {
+                    player: Some(Some((host, port))),
+                    ..SettingsChange::default()
+                },
+            );
+        }
+        if let Some(value) = get("DISPLAY_GRACE_MINUTES") {
+            seed.minutes("DISPLAY_GRACE_MINUTES", &value, |minutes| SettingsChange {
+                grace_minutes: Some(minutes),
+                ..SettingsChange::default()
+            });
+        }
+        if let Some(value) = get("INPUT_DISPLAY_MINUTES") {
+            seed.minutes("INPUT_DISPLAY_MINUTES", &value, |minutes| SettingsChange {
+                input_limit_minutes: Some(minutes),
+                ..SettingsChange::default()
+            });
+        }
+        if let Some(value) = get("SPEAKER_NAMES") {
+            match speaker_names(&value) {
+                Ok(names) => seed.apply(
+                    "SPEAKER_NAMES",
+                    "the reported names are shown",
+                    SettingsChange {
+                        speaker_names: Some(names),
+                        ..SettingsChange::default()
+                    },
+                ),
+                Err(error) => seed.warnings.push(format!(
+                    "SPEAKER_NAMES is not a JSON object of names ({error}); the reported names are shown"
+                )),
+            }
+        }
+        if let Some(name) = get("PLAYER_OUTPUT_NAME") {
+            seed.apply(
+                "PLAYER_OUTPUT_NAME",
+                "no output speaker is set",
+                SettingsChange {
+                    output_speaker: Some(Some(name)),
+                    ..SettingsChange::default()
+                },
+            );
+        }
+        seed
+    }
+
+    fn minutes(&mut self, key: &'static str, value: &str, change: impl Fn(u64) -> SettingsChange) {
+        match value.trim().parse::<u64>() {
+            Ok(minutes) => self.apply(key, "the default is used", change(minutes)),
+            Err(_) => self.warnings.push(format!(
+                "{key} is not whole minutes from 0 to {MAX_MINUTES}; the default is used"
+            )),
+        }
+    }
+
+    /// Applies one variable's change, or warns by its name and the reason,
+    /// with what happens instead.
+    fn apply(&mut self, key: &'static str, instead: &str, change: SettingsChange) {
+        match self.settings.change(change) {
+            Ok(settings) => self.settings = settings,
+            Err(refused) => self.warnings.push(format!("{key}: {refused}; {instead}")),
+        }
     }
 }
 
 /// `SPEAKER_NAMES`: a JSON object of names. An invalid value only warns, so
 /// a typo never stops the kiosk; the error names no value from it.
-fn speaker_names(value: &str) -> Result<HashMap<String, String>, String> {
-    serde_json::from_str::<HashMap<String, String>>(value)
+fn speaker_names(value: &str) -> Result<BTreeMap<String, String>, String> {
+    serde_json::from_str::<BTreeMap<String, String>>(value)
         .map_err(|error| format!("line {}, column {}", error.line(), error.column()))
-}
-
-/// Whole minutes from 0 to one day; `default` when unset.
-fn minutes(
-    key: &'static str,
-    value: Option<String>,
-    default: u64,
-) -> Result<Duration, ConfigError> {
-    let Some(value) = value else {
-        return Ok(Duration::from_secs(default * 60));
-    };
-    match value.trim().parse::<u64>() {
-        Ok(minutes) if minutes <= MAX_MINUTES => Ok(Duration::from_secs(minutes * 60)),
-        _ => Err(invalid(
-            key,
-            &value,
-            format!("expected whole minutes from 0 to {MAX_MINUTES}"),
-        )),
-    }
 }
 
 /// Both or neither. The token never appears in an error message.
