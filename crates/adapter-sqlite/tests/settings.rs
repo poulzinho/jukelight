@@ -124,6 +124,7 @@ fn a_storage_error_names_no_speaker() {
 
     assert!(error.to_string().contains("invalid"), "{error}");
     assert!(!error.to_string().contains("Example"), "{error}");
+}
 
 #[test]
 fn sqlite_admin_meets_the_contract() {
@@ -159,6 +160,13 @@ fn password_at_rest() {
     use jukelight_application::testing::FixedClock;
     use jukelight_application::{AdminService, NewAdmin};
 
+    // Made at run time: a test password is never written in the code.
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes).unwrap();
+    let password: String = bytes
+        .iter()
+        .map(|byte| char::from(b'a' + byte % 26))
+        .collect();
     let folder = tempfile::tempdir().unwrap();
     let database = Arc::new(Database::open(folder.path()).unwrap());
     let (_settings, receiver) = tokio::sync::watch::channel(Settings::default());
@@ -169,7 +177,7 @@ fn password_at_rest() {
             std::net::Ipv4Addr::LOCALHOST.into(),
             &NewAdmin {
                 username: "admin".into(),
-                password: "example-password".into(),
+                password: password.clone(),
                 code: Some(code),
             },
         )
@@ -179,7 +187,7 @@ fn password_at_rest() {
     for entry in std::fs::read_dir(folder.path()).unwrap() {
         let bytes = std::fs::read(entry.unwrap().path()).unwrap();
         assert!(
-            !bytes.windows(16).any(|w| w == b"example-password"),
+            !bytes.windows(16).any(|w| w == password.as_bytes()),
             "the password is in a file of the data folder"
         );
     }
