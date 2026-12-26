@@ -476,3 +476,10 @@ fn subwoofer_on() {
 fn subwoofer_off() {
     assert_eq!(snapshot_with_identity("sub-off").outputs, vec![]);
 }
+
+// Spec: device-bluos, "Testing an address" (the model).
+
+#[test]
+fn model_from_sync_status() {
+    assert_eq!(identity().model.as_deref(), Some("NODE"));
+}

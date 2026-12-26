@@ -50,6 +50,8 @@ pub struct Identity {
     pub has_subwoofer: bool,
     /// Changes whenever the player's settings change; `/Status` repeats it.
     pub sync_stat: Option<String>,
+    /// The model's name (`modelName`, or else `model`), when reported.
+    pub model: Option<String>,
 }
 
 /// One `<song>` of `/Playlist`.
@@ -92,6 +94,11 @@ pub fn parse_sync_status(xml: &str) -> Result<Identity, ParseError> {
         maker,
         has_subwoofer: root.get("hasSubwoofer").map(String::as_str) == Some("true"),
         sync_stat: root.get("syncStat").cloned(),
+        model: root
+            .get("modelName")
+            .or_else(|| root.get("model"))
+            .filter(|model| !model.is_empty())
+            .cloned(),
     })
 }
 
