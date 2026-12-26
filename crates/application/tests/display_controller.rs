@@ -307,3 +307,101 @@ async fn waiting_for_a_signal() {
     wait(Duration::ZERO).await;
     assert_eq!(display.current(), DisplayPower::On);
 }
+
+/// A controller that follows a changing policy, and the sender to change it.
+fn start_with_policies(
+    policy: DisplayPolicy,
+) -> (
+    PlayerMonitor,
+    DisplayHandle,
+    tokio::sync::watch::Sender<DisplayPolicy>,
+) {
+    let monitor = PlayerMonitor::new(Vec::new());
+    let clock = Arc::new(TokioClock {
+        start: tokio::time::Instant::now(),
+    });
+    let (policies, receiver) = tokio::sync::watch::channel(policy);
+    let controller = DisplayController::new(policy, clock);
+    let display = controller.handle();
+    tokio::spawn(controller.run_with(monitor.handle().subscribe_published(), receiver));
+    (monitor, display, policies)
+}
+
+fn stopped() -> DeviceSnapshot {
+    device("Example Song", true, PlaybackState::Stopped)
+}
+
+/// Spec: display-control, "New timings apply at once".
+#[tokio::test(start_paused = true)]
+async fn shorter_grace_period() {
+    let (monitor, display, policies) = start_with_policies(DisplayPolicy::new(10 * MINUTE));
+    monitor.apply(&playing("Example Song"));
+    wait(Duration::ZERO).await;
+    monitor.apply(&stopped());
+    wait(6 * MINUTE).await;
+    assert_eq!(display.current(), DisplayPower::On);
+
+    policies.send_replace(DisplayPolicy::new(5 * MINUTE));
+    wait(Duration::ZERO).await;
+
+    assert_eq!(display.current(), DisplayPower::Off);
+}
+
+#[tokio::test(start_paused = true)]
+async fn longer_grace_period() {
+    let (monitor, display, policies) = start_with_policies(DisplayPolicy::new(10 * MINUTE));
+    monitor.apply(&playing("Example Song"));
+    wait(Duration::ZERO).await;
+    monitor.apply(&stopped());
+    wait(6 * MINUTE).await;
+
+    policies.send_replace(DisplayPolicy::new(20 * MINUTE));
+    wait(Duration::ZERO).await;
+    assert_eq!(display.current(), DisplayPower::On);
+
+    wait(13 * MINUTE + Duration::from_secs(59)).await;
+    assert_eq!(display.current(), DisplayPower::On);
+    wait(Duration::from_secs(1)).await;
+    assert_eq!(display.current(), DisplayPower::Off);
+}
+
+#[tokio::test(start_paused = true)]
+async fn longer_grace_period_while_off() {
+    let (monitor, display, policies) = start_with_policies(DisplayPolicy::new(10 * MINUTE));
+    monitor.apply(&playing("Example Song"));
+    wait(Duration::ZERO).await;
+    monitor.apply(&stopped());
+    wait(10 * MINUTE).await;
+    assert_eq!(display.current(), DisplayPower::Off);
+
+    policies.send_replace(DisplayPolicy::new(60 * MINUTE));
+    wait(Duration::ZERO).await;
+    assert_eq!(display.current(), DisplayPower::Off);
+
+    monitor.apply(&playing("Example Song"));
+    wait(Duration::ZERO).await;
+    assert_eq!(display.current(), DisplayPower::On);
+}
+
+/// Spec: display-control, "On until a player is set".
+#[tokio::test(start_paused = true)]
+async fn waiting_for_setup() {
+    let (_monitor, display, _policies) =
+        start_with_policies(DisplayPolicy::new(10 * MINUTE).waiting_for_setup(true));
+    wait(60 * MINUTE).await;
+    assert_eq!(display.current(), DisplayPower::On);
+}
+
+#[tokio::test(start_paused = true)]
+async fn player_set() {
+    let (monitor, display, policies) =
+        start_with_policies(DisplayPolicy::new(10 * MINUTE).waiting_for_setup(true));
+    wait(30 * MINUTE).await;
+
+    policies.send_replace(DisplayPolicy::new(10 * MINUTE));
+    monitor.apply(&stopped());
+    wait(9 * MINUTE + Duration::from_secs(59)).await;
+    assert_eq!(display.current(), DisplayPower::On);
+    wait(Duration::from_secs(1)).await;
+    assert_eq!(display.current(), DisplayPower::Off);
+}

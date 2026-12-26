@@ -2,7 +2,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use futures::future::BoxFuture;
 use futures::stream::BoxStream;
-use jukelight_domain::{ArtworkRef, Brand, Content, DeviceSnapshot, Timestamp};
+use jukelight_domain::{ArtworkRef, Brand, Content, DeviceSnapshot, Settings, Timestamp};
 
 /// Follows one device and reports what it is doing.
 pub trait DeviceMonitor: Send + Sync + 'static {
@@ -120,4 +120,19 @@ pub trait ArtworkSource: Send + Sync + 'static {
         id: &ArtworkId,
         size: ArtworkSize,
     ) -> BoxFuture<'static, Result<Image, ArtworkError>>;
+}
+
+/// Storage failed: the disk is full, the database is damaged, or the like.
+/// Never holds a setting's value.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("storage failed: {0}")]
+pub struct StorageError(pub String);
+
+/// Where the settings are kept between starts.
+pub trait SettingsRepository: Send + Sync + 'static {
+    /// The stored settings, or `None` before the first save.
+    fn load(&self) -> Result<Option<Settings>, StorageError>;
+
+    /// Replaces the stored settings, all at once.
+    fn save(&self, settings: &Settings) -> Result<(), StorageError>;
 }

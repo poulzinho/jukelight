@@ -42,7 +42,22 @@ impl DisplayController {
     }
 
     /// Follows `players` (published snapshots) until the channel closes.
-    pub async fn run(self, mut players: watch::Receiver<PlayerSnapshot>) {
+    pub async fn run(self, players: watch::Receiver<PlayerSnapshot>) {
+        let (_policies, policies) = watch::channel(self.policy);
+        self.run_with(players, policies).await;
+    }
+
+    /// Follows `players` and a changing policy until `players` closes. A new
+    /// policy applies at once, counting from when the player became
+    /// inactive; it never switches a display that went off back on, and
+    /// when setup ends the grace period counts from that moment.
+    pub async fn run_with(
+        mut self,
+        mut players: watch::Receiver<PlayerSnapshot>,
+        mut policies: watch::Receiver<DisplayPolicy>,
+    ) {
+        self.policy = *policies.borrow_and_update();
+        let mut policies_open = true;
         let mut inactive_since = Some(Instant::now());
         loop {
             let player = players.borrow_and_update().clone();
@@ -57,7 +72,15 @@ impl DisplayController {
                 Some(inactive_since.map_or(became, |since| since.min(became)))
             };
             let inactive_for = inactive_since.map(|since| since.elapsed());
-            let decision = self.policy.decide(inactive_for);
+            let mut decision = self.policy.decide(inactive_for);
+            // Off stays off until the player plays: a longer grace period
+            // doesn't wake the screen.
+            if *self.power.borrow() == DisplayPower::Off
+                && !active
+                && !self.policy.is_waiting_for_setup()
+            {
+                decision = DisplayPower::Off;
+            }
             self.power.send_if_modified(|current| {
                 let changed = *current != decision;
                 *current = decision;
@@ -81,6 +104,18 @@ impl DisplayController {
             let wait = grace_ends.into_iter().chain(input_ends).min();
             tokio::select! {
                 changed = players.changed() => if changed.is_err() { return },
+                changed = policies.changed(), if policies_open => match changed {
+                    Ok(()) => {
+                        let next = *policies.borrow_and_update();
+                        // Setup ended: the grace period counts from now,
+                        // as at a start.
+                        if self.policy.is_waiting_for_setup() && !next.is_waiting_for_setup() {
+                            inactive_since = inactive_since.map(|_| Instant::now());
+                        }
+                        self.policy = next;
+                    }
+                    Err(_) => policies_open = false,
+                },
                 () = sleep(wait) => {}
             }
         }

@@ -6,13 +6,15 @@ mod display;
 mod monitor;
 mod names;
 mod ports;
+mod settings;
 pub mod testing;
 
 pub use arbiter::arbitrate;
 pub use display::{DisplayController, DisplayHandle};
-pub use monitor::{PlayerHandle, PlayerMonitor};
+pub use monitor::{DeviceSlot, PlayerHandle, PlayerMonitor};
 pub use names::SpeakerNames;
 pub use ports::{
     ArtworkError, ArtworkId, ArtworkSize, ArtworkSource, BrandLogos, Clock, DeviceMonitor, Image,
-    SessionProvider, SystemClock,
+    SessionProvider, SettingsRepository, StorageError, SystemClock,
 };
+pub use settings::{ChangeError, Opened, SettingsService};

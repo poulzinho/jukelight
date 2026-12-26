@@ -1,4 +1,5 @@
-//! Behaviour every `DeviceMonitor` and every `SessionProvider` must show.
+//! Behaviour every `DeviceMonitor`, every `SessionProvider` and every
+//! `SettingsRepository` must show.
 //!
 //! Each adapter runs [`device_monitor_contract`] or
 //! [`session_provider_contract`] with a harness that controls the system
@@ -11,9 +12,11 @@ use std::time::Duration;
 
 use futures::StreamExt;
 use futures::stream::BoxStream;
-use jukelight_domain::{Content, DeviceSnapshot};
+use std::collections::BTreeMap;
 
-use crate::{DeviceMonitor, SessionProvider};
+use jukelight_domain::{Content, DeviceSnapshot, Settings, SettingsChange};
+
+use crate::{DeviceMonitor, SessionProvider, SettingsRepository};
 
 /// How long the contract waits for an expected snapshot.
 const WAIT: Duration = Duration::from_secs(5);
@@ -173,4 +176,53 @@ fn placeholder() -> Content {
         speakers: Vec::new(),
         held: false,
     }
+}
+
+/// Runs the settings repository contract on an empty repository and panics
+/// with a description of the first broken rule.
+pub fn settings_repository_contract(repository: &dyn SettingsRepository) {
+    // 1. Nothing is stored before the first save.
+    assert_eq!(
+        repository.load().expect("load from an empty repository"),
+        None,
+        "an empty repository loads no settings"
+    );
+
+    // 2. Every setting comes back as saved.
+    let full = Settings::default()
+        .change(SettingsChange {
+            player: Some(Some(("192.168.1.40".into(), 11000))),
+            grace_minutes: Some(5),
+            input_limit_minutes: Some(0),
+            speaker_names: Some(BTreeMap::from([
+                ("Example Portable Speaker".into(), "Kitchen".into()),
+                ("Example Web Player".into(), "Office".into()),
+            ])),
+            output_speaker: Some(Some("Example Speaker".into())),
+        })
+        .expect("valid example settings");
+    repository.save(&full).expect("save the settings");
+    assert_eq!(
+        repository.load().expect("load the saved settings"),
+        Some(full.clone()),
+        "the saved settings load as saved"
+    );
+
+    // 3. A save replaces everything, cleared settings included.
+    let cleared = full
+        .change(SettingsChange {
+            player: Some(None),
+            speaker_names: Some(BTreeMap::new()),
+            output_speaker: Some(None),
+            ..SettingsChange::default()
+        })
+        .expect("valid cleared settings");
+    repository
+        .save(&cleared)
+        .expect("save the cleared settings");
+    assert_eq!(
+        repository.load().expect("load the cleared settings"),
+        Some(cleared),
+        "a save replaces the stored settings, cleared ones included"
+    );
 }

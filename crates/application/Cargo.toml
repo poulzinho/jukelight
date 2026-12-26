@@ -11,6 +11,7 @@ publish = false
 [dependencies]
 futures = { version = "0.3.34", default-features = false, features = ["std", "alloc"] }
 jukelight-domain.workspace = true
+thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["sync", "rt", "macros", "time"] }
 
 [lints]
