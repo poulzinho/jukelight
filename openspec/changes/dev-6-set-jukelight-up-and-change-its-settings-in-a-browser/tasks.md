@@ -23,6 +23,8 @@
 - [x] 1.22 CodeRabbit on #64: `192.168.1.40:11000` was accepted as a host, and an IPv6 address gave a URL without brackets; refuse an embedded port, accept IPv6 (with or without brackets), and bracket it in the BluOS URLs (tests in the domain and the adapter)
 - [x] 1.23 CodeRabbit on #64: speaker names trimmed the reported name, which then never matched; keep reported names as reported (test "Reported name with spaces")
 - [ ] 1.24 CodeRabbit on #64: the setup state didn't say whether a player is set, so an upgraded install whose player hasn't reported would show "Set me up"; add `player` to `/api/v1/setup` (spec published-api and kiosk-display updated; implemented in layer 2)
+- [x] 1.25 CodeRabbit on #64, after 1.18: a poll for the old player could still remember its answer or group after the reset; count resets, and let a poll remember only while the count is the one it started with (tests hold an old poll across a reset, in each request)
+- [x] 1.26 CodeRabbit on #64, after 1.20: `yield_now` doesn't guarantee the monitor ran; use paused time, which moves only once every task is idle, as the readiness signal
 - [ ] 1.9 Verify the layer: `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `cargo deny check`, kiosk lint, typecheck and tests; open the pull request and verify CI is green
 
 ## 2. Admin accounts and the admin API (stack layer 2, DEV-72: application, SQLite adapter, BluOS adapter, HTTP, app)
