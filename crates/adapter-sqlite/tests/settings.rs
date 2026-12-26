@@ -124,4 +124,63 @@ fn a_storage_error_names_no_speaker() {
 
     assert!(error.to_string().contains("invalid"), "{error}");
     assert!(!error.to_string().contains("Example"), "{error}");
+
+#[test]
+fn sqlite_admin_meets_the_contract() {
+    let folder = tempfile::tempdir().unwrap();
+    jukelight_application::testing::contract::admin_repository_contract(
+        &Database::open(folder.path()).unwrap(),
+    );
+}
+
+#[test]
+fn the_admin_survives_reopening() {
+    use jukelight_application::{AdminAccount, AdminRepository};
+    let folder = tempfile::tempdir().unwrap();
+    let account = AdminAccount {
+        username: "admin".into(),
+        password_hash: "example-hash".into(),
+    };
+    Database::open(folder.path())
+        .unwrap()
+        .create_admin(&account)
+        .unwrap();
+    assert_eq!(
+        Database::open(folder.path()).unwrap().admin().unwrap(),
+        Some(account)
+    );
+}
+
+/// Spec: administration, "Create the admin" ("Password at rest").
+#[test]
+fn password_at_rest() {
+    use std::sync::Arc;
+
+    use jukelight_application::testing::FixedClock;
+    use jukelight_application::{AdminService, NewAdmin};
+
+    let folder = tempfile::tempdir().unwrap();
+    let database = Arc::new(Database::open(folder.path()).unwrap());
+    let (_settings, receiver) = tokio::sync::watch::channel(Settings::default());
+    let service = AdminService::new(database, receiver, false, Arc::new(FixedClock::at(0)));
+    let code = service.setup(true).unwrap().code.unwrap();
+    service
+        .create_admin(
+            std::net::Ipv4Addr::LOCALHOST.into(),
+            &NewAdmin {
+                username: "admin".into(),
+                password: "example-password".into(),
+                code: Some(code),
+            },
+        )
+        .unwrap();
+    drop(service);
+
+    for entry in std::fs::read_dir(folder.path()).unwrap() {
+        let bytes = std::fs::read(entry.unwrap().path()).unwrap();
+        assert!(
+            !bytes.windows(16).any(|w| w == b"example-password"),
+            "the password is in a file of the data folder"
+        );
+    }
 }
