@@ -155,15 +155,52 @@ As your own user (not the kiosk user), in a folder of your choice:
 ```sh
 git clone https://github.com/poulzinho/jukelight.git
 cd jukelight
-cp .env.example .env      # set BLUOS_HOST, and the other values you need
 mkdir -p brand-assets     # your logos (optional): created by you, not by Docker as root
 docker compose up --build -d
 docker compose ps         # "healthy" after about 30 seconds
-curl -s localhost:8080/api/v1/player
+curl -s localhost:8080/api/v1/setup
 ```
+
+No `.env` is needed: Jukelight is set up in a browser. Once the kiosk
+session runs (next section), the kiosk shows "Set me up", the admin app's
+address and a setup code. Open the address on a phone or computer, create
+the admin with the code, and choose the player: the admin app lists the
+players it finds on the network, or you type the player's address. The
+grace period, the audio input limit and your speakers' names are under
+Settings; changes apply at once.
+
+Without a kiosk on this machine (setting it up before the kiosk session),
+the admin can be created without the code during the first 15 minutes
+after a start; after that, `docker compose restart` opens that window again.
 
 The container restarts by itself after a reboot (`restart: unless-stopped`),
 unless it was stopped with `docker compose stop` or `down`.
+
+**Host networking.** `docker-compose.yml` uses `network_mode: host`: mDNS
+announcements, by which the admin app finds players, don't cross Docker's
+bridge, and only through host networking can Jukelight tell the kiosk's
+own browser (which alone sees the setup code) from other machines.
+Jukelight listens on `HTTP_PORT` (8080 by default) on the host itself. If
+you use another port, set `HTTP_PORT` in `.env`; the address in
+`/etc/jukelight/host.env` (next section) must match it.
+
+**The data volume.** The settings live in the `jukelight-data` volume
+(`/data` in the container), in `jukelight.db`: the player's address, the
+timings, your speakers' names, the admin's username and password hash, and
+the hashes of the admin's sessions. It holds no password in plain text and
+no Music Assistant token (those stay in `.env` for now). It does hold your
+player's address and your names, so don't attach it to a bug report.
+`docker compose down -v` deletes the volume, and with it the setup.
+
+**Forgot the admin's password?**
+
+```sh
+docker compose exec jukelight jukelight reset-admin
+```
+
+It removes the admin and ends its sessions; the settings stay. The kiosk
+shows the setup code again (within a minute), and the admin app opens with
+"Create the admin".
 
 **After an update** (`git pull` and `docker compose up --build -d`), the
 kiosk reloads by itself: when the open page reconnects to the new backend,
@@ -171,22 +208,19 @@ it notices the new kiosk build and reloads once. An update without kiosk
 changes doesn't reload it. If the kiosk ever keeps showing the old version,
 see [Troubleshooting](#troubleshooting).
 
-If you use a port other than 8080, set `HTTP_PORT` in `.env`; the address in
-`/etc/jukelight/host.env` (next section) must match it.
+**Upgrading from a version without the admin app.** Pull, then
+`docker compose up --build -d` as usual: the new compose file adds the data
+volume and host networking. On the first start, Jukelight imports
+`BLUOS_HOST`, `BLUOS_PORT`, `DISPLAY_GRACE_MINUTES`, `INPUT_DISPLAY_MINUTES`,
+`SPEAKER_NAMES` and `PLAYER_OUTPUT_NAME` from `.env` once, so the kiosk
+keeps working. Its idle screen then shows "Finish setup at" with the admin
+app's address and the code: create the admin there. From then on,
+Jukelight ignores those variables and logs each one still set; change them
+in the admin app. `MA_URL` and `MA_TOKEN` stay in `.env`.
 
-**Your speakers' names (optional).** The signal diagram shows the speakers
-Music Assistant plays to under the names Music Assistant shows, and nothing
-for the speaker on the player's output, which the player can't know. Name
-them in `.env`, then `docker compose up -d`:
-
-```sh
-SPEAKER_NAMES='{"Example Portable Speaker": "Kitchen", "Example Web Player": "Office"}'
-PLAYER_OUTPUT_NAME=Example Speaker
-```
-
-Use the names exactly as Music Assistant shows them on the left. If the
-value isn't valid JSON, `docker compose logs jukelight` shows a warning and
-the reported names stay. The names are your own: they stay in `.env`.
+To go back, check out the previous version and `docker compose up --build
+-d`: it ignores the data volume and reads `.env` again. So keep `.env`
+until you're happy with the new version.
 
 For a private copy of the repository, give the host a read-only deploy key
 (an SSH key added under the repository's Settings, Deploy keys, without
@@ -357,7 +391,7 @@ jukelight-kiosk`.
 
 The agent follows Jukelight's display decisions and switches the monitor
 with `swaymsg`: on while music plays, off a grace period after it stops
-(`DISPLAY_GRACE_MINUTES` in `.env`, 10 minutes by default). It is a shell
+(the grace period in the admin app's settings, 10 minutes by default). It is a shell
 script run as a systemd user service of the kiosk user, started by the sway
 configuration (step 3).
 
