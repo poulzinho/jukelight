@@ -9,6 +9,7 @@
 - [x] 1.7 Write a failing app test "New player address" (two fake BluOS servers, the address changed through the settings service), then add the supervisor that builds a `BluosMonitor` per address and feeds the slot, the names and the policy; verify with the app tests
 - [x] 1.8 Add `/data` to the image (owned by the `jukelight` user) and a named `jukelight-data` volume to `docker-compose.yml`; verify with `docker compose build` and a start that writes `jukelight.db` into the volume
 - [x] 1.10 Found while applying (1.3): `cargo deny` fails on `main` too, with two new `serde_json` advisories (RUSTSEC-2026-0649 and one more, fixed in 1.0.157) and yanked `serde` 1.0.229; update `serde_json` to 1.0.157 and `serde` to 1.0.230 in `Cargo.lock`; verify with `cargo deny check`
+- [x] 1.11 Found in CI (1.9): the e2e backends run outside Docker, where `/data` doesn't exist, so none started; give each its own temporary `DATA_DIR` in `web/kiosk/e2e/global-setup.ts`; verify with `npx playwright test`
 - [ ] 1.9 Verify the layer: `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `cargo deny check`, kiosk lint, typecheck and tests; open the pull request and verify CI is green
 
 ## 2. Admin accounts and the admin API (stack layer 2, DEV-72: application, SQLite adapter, BluOS adapter, HTTP, app)

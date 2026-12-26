@@ -46,11 +46,15 @@ export default async function globalSetup(): Promise<() => void> {
     throw new Error(`${BINARY} not found: run \`cargo build\` first (or set JUKELIGHT_BIN)`)
   }
   const logos = testLogos()
+  // A fresh data folder per backend: each starts as a first start, and
+  // imports the settings below.
+  const data = mkdtempSync(join(tmpdir(), 'jukelight-test-data-'))
   const processes: ChildProcess[] = SCENARIOS.map((scenario) =>
     spawn(BINARY, [], {
       env: {
         ...process.env,
         JUKELIGHT_DEVICE: `fake:${scenario}`,
+        DATA_DIR: mkdtempSync(join(data, `${scenario}-`)),
         // The speaker on the example player's output (an example name).
         PLAYER_OUTPUT_NAME: 'Example Speaker',
         HTTP_PORT: String(portFor(scenario)),
@@ -63,6 +67,7 @@ export default async function globalSetup(): Promise<() => void> {
   const stopAll = () => {
     for (const child of processes) child.kill()
     rmSync(logos, { recursive: true, force: true })
+    rmSync(data, { recursive: true, force: true })
   }
   try {
     await Promise.all(SCENARIOS.map((scenario) => waitForBackend(portFor(scenario))))
