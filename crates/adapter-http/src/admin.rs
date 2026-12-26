@@ -9,7 +9,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Router;
-use axum::extract::{ConnectInfo, State};
+use axum::body::Body;
+use axum::extract::{ConnectInfo, Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{get, post};
@@ -20,7 +21,13 @@ use jukelight_application::{
 use jukelight_domain::{
     DEFAULT_PLAYER_PORT, PlayerAddress, RefusedField, SettingField, Settings, SettingsChange,
 };
+use rust_embed::RustEmbed;
 use serde::{Deserialize, Deserializer, Serialize};
+
+/// The admin app's build, embedded at compile time (see build.rs).
+#[derive(RustEmbed)]
+#[folder = "$OUT_DIR/admin"]
+struct AdminApp;
 
 const COOKIE: &str = "jukelight_session";
 /// 30 days, as long as a session.
@@ -56,7 +63,47 @@ pub fn admin_router(api: AdminApi) -> Router {
         )
         .route("/api/v1/admin/players", get(find_players))
         .route("/api/v1/admin/players/test", post(test_player))
+        .route("/admin", get(admin_page))
+        .route("/admin/", get(admin_page))
+        .route("/admin/{*path}", get(admin_file))
         .with_state(Arc::new(api))
+}
+
+async fn admin_page() -> Response {
+    serve_admin("index.html")
+}
+
+/// A file of the admin app; any other path gets its page, so the app's own
+/// links work when reloaded. A missing built asset is a 404, not the page.
+async fn admin_file(Path(path): Path<String>) -> Response {
+    if AdminApp::get(&path).is_some() {
+        serve_admin(&path)
+    } else if path.starts_with("assets/") {
+        StatusCode::NOT_FOUND.into_response()
+    } else {
+        serve_admin("index.html")
+    }
+}
+
+fn serve_admin(path: &str) -> Response {
+    let Some(file) = AdminApp::get(path) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    // Built assets carry a content hash in their name; the page itself must
+    // always be fetched fresh.
+    let cache = if path.starts_with("assets/") {
+        "public, max-age=31536000, immutable"
+    } else {
+        "no-cache"
+    };
+    (
+        [
+            (header::CONTENT_TYPE, file.metadata.mimetype().to_owned()),
+            (header::CACHE_CONTROL, cache.to_owned()),
+        ],
+        Body::from(file.data.into_owned()),
+    )
+        .into_response()
 }
 
 #[derive(Serialize)]
