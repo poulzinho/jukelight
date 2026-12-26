@@ -37,7 +37,10 @@ FROM debian:trixie-slim
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
-    && useradd --system --no-create-home --shell /usr/sbin/nologin jukelight
+    && useradd --system --no-create-home --shell /usr/sbin/nologin jukelight \
+    # The settings database (DATA_DIR); a named volume mounted here takes
+    # this owner when Docker creates it.
+    && mkdir /data && chown jukelight:jukelight /data
 COPY --from=builder /src/target/release/jukelight /usr/local/bin/jukelight
 USER jukelight
 ENV HTTP_PORT=8080

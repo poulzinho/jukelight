@@ -15,6 +15,12 @@ services:
     ports:
       - "${HTTP_PORT:-8080}:${HTTP_PORT:-8080}"
     volumes:
+      # Jukelight's settings (see docs/reference-setup.md). Keep this volume
+      # when you update: removing it means setting Jukelight up again.
+      - jukelight-data:/data
       # Optional: your brand logos (see docs/reference-setup.md). Without the
       # folder, the kiosk shows its plain badges.
       - ./brand-assets:/brand-assets:ro
+
+volumes:
+  jukelight-data:
