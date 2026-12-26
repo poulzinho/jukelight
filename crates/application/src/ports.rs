@@ -40,6 +40,10 @@ pub trait SessionProvider: Send + Sync + 'static {
     /// snapshot, so the provider can start or stop following the player.
     fn follow(&self, device: &DeviceSnapshot);
 
+    /// Forgets everything about the player followed so far: Jukelight now
+    /// follows another player, or none. Its next `follow` starts afresh.
+    fn reset(&self) {}
+
     /// Ticks whenever `content()` has changed, so the snapshot can be rebuilt
     /// even when the device reports nothing new.
     fn updates(&self) -> BoxStream<'static, ()>;

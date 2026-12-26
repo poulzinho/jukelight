@@ -208,7 +208,13 @@ async fn run(inner: std::sync::Weak<Inner>, mut followed: watch::Receiver<Option
             return;
         };
         let started = Instant::now();
-        match provider.poll(&player_key, mode, &mut cache).await {
+        let result = provider.poll(&player_key, mode, &mut cache).await;
+        // Followed another player (or none) meanwhile: this answer is stale.
+        if followed.borrow().as_ref().map(|(key, _)| key) != Some(&player_key) {
+            cache = Cache::default();
+            continue;
+        }
+        match result {
             Ok(content) => {
                 if !reachable {
                     tracing::info!("Music Assistant reachable again");
@@ -513,6 +519,15 @@ impl SessionProvider for MusicAssistantProvider {
             *current = key;
             changed
         });
+    }
+
+    /// Another player, or none: no group to hold, no answer, no content,
+    /// nothing followed. A poll still running for the old player is
+    /// ignored when it ends.
+    fn reset(&self) {
+        self.inner.release();
+        self.inner.forget_answer();
+        self.inner.publish(None);
     }
 
     fn updates(&self) -> BoxStream<'static, ()> {

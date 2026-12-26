@@ -209,22 +209,30 @@ impl PlayerMonitor {
                     // The device's stream ended: wait for the next device.
                     None => snapshots = stream::pending().boxed(),
                 },
-                changed = devices.changed(), if devices_open => match changed {
-                    Ok(()) => {
+                changed = devices.changed(), if devices_open => {
+                    if changed.is_ok() {
                         // Dropping the old stream ends its connection, so
                         // the old player's reports can't arrive any more.
                         snapshots = Self::snapshots_of(devices.borrow_and_update().as_ref());
                         self.forget_device();
+                    } else {
+                        devices_open = false;
+                        if !names_open && !end_with_the_device {
+                            return;
+                        }
                     }
-                    Err(_) => devices_open = false,
                 },
-                changed = names.changed(), if names_open => match changed {
-                    Ok(()) => {
+                changed = names.changed(), if names_open => {
+                    if changed.is_ok() {
                         *self.names.lock().unwrap_or_else(PoisonError::into_inner) =
                             names.borrow_and_update().clone();
                         self.refresh();
+                    } else {
+                        names_open = false;
+                        if !devices_open && !end_with_the_device {
+                            return;
+                        }
                     }
-                    Err(_) => names_open = false,
                 },
                 Some(()) = updates.next() => self.refresh(),
                 // A settling provider ran out of time: show what is known.
@@ -258,6 +266,9 @@ impl PlayerMonitor {
     /// After a switch: nothing known about the new player yet, and nothing
     /// of the old one may show.
     fn forget_device(&self) {
+        for provider in &self.providers {
+            provider.reset();
+        }
         *self
             .last_device
             .lock()

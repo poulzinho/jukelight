@@ -59,17 +59,22 @@ impl DisplayController {
         self.policy = *policies.borrow_and_update();
         let mut policies_open = true;
         let mut inactive_since = Some(Instant::now());
+        // When setup ended: inactivity counts from then at the earliest,
+        // until the player plays.
+        let mut setup_ended: Option<Instant> = None;
         loop {
             let player = players.borrow_and_update().clone();
             let now = self.clock.now();
             let active = self.policy.is_active(&player, now);
             inactive_since = if active {
+                setup_ended = None;
                 None
             } else {
                 // An input past its limit became inactive when the limit
                 // passed, which may be before this snapshot arrived.
                 let became = self.became_inactive(&player, now);
-                Some(inactive_since.map_or(became, |since| since.min(became)))
+                let since = inactive_since.map_or(became, |since| since.min(became));
+                Some(setup_ended.map_or(since, |ended| since.max(ended)))
             };
             let inactive_for = inactive_since.map(|since| since.elapsed());
             let mut decision = self.policy.decide(inactive_for);
@@ -110,7 +115,9 @@ impl DisplayController {
                         // Setup ended: the grace period counts from now,
                         // as at a start.
                         if self.policy.is_waiting_for_setup() && !next.is_waiting_for_setup() {
-                            inactive_since = inactive_since.map(|_| Instant::now());
+                            let now = Instant::now();
+                            setup_ended = Some(now);
+                            inactive_since = inactive_since.map(|_| now);
                         }
                         self.policy = next;
                     }

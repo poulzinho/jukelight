@@ -331,6 +331,26 @@ mod paused_groups {
         assert!(!provider.claims(&stopped));
     }
 
+    /// Found in review (#64): after a switch to another player, nothing of the
+    /// old player's group stays: a stopped new player isn't claimed, and
+    /// the old track is gone.
+    #[tokio::test]
+    async fn reset_forgets_the_old_players_group() {
+        let server = TestServer::start("group-playing").await;
+        let provider = held(&server).await;
+
+        provider.reset();
+
+        let other = DeviceSnapshot {
+            player_key: "112233445566".into(),
+            ..stopped_on_its_own_queue()
+        };
+        provider.follow(&other);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(!provider.claims(&other));
+        assert_eq!(provider.content(), None);
+    }
+
     #[tokio::test]
     async fn queue_cleared() {
         let server = TestServer::start("group-playing").await;

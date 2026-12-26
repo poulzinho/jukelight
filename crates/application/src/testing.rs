@@ -22,6 +22,7 @@ pub struct FakeProvider {
     content: Mutex<Option<Content>>,
     followed: Mutex<Vec<DeviceSnapshot>>,
     updates: watch::Sender<()>,
+    resets: AtomicU64,
 }
 
 impl FakeProvider {
@@ -33,6 +34,7 @@ impl FakeProvider {
             content: Mutex::new(content),
             followed: Mutex::new(Vec::new()),
             updates: watch::channel(()).0,
+            resets: AtomicU64::new(0),
         }
     }
 
@@ -44,6 +46,7 @@ impl FakeProvider {
             content: Mutex::new(None),
             followed: Mutex::new(Vec::new()),
             updates: watch::channel(()).0,
+            resets: AtomicU64::new(0),
         }
     }
 
@@ -61,6 +64,11 @@ impl FakeProvider {
     }
 
     /// The device reports this provider was told about, oldest first.
+    /// How often the provider was told to forget its player.
+    pub fn resets(&self) -> u64 {
+        self.resets.load(Ordering::Relaxed)
+    }
+
     pub fn followed(&self) -> Vec<DeviceSnapshot> {
         lock(&self.followed).clone()
     }
@@ -96,6 +104,10 @@ impl SessionProvider for FakeProvider {
 
     fn content(&self) -> Option<Content> {
         lock(&self.content).clone()
+    }
+
+    fn reset(&self) {
+        self.resets.fetch_add(1, Ordering::Relaxed);
     }
 
     fn follow(&self, device: &DeviceSnapshot) {

@@ -405,3 +405,24 @@ async fn player_set() {
     wait(Duration::from_secs(1)).await;
     assert_eq!(display.current(), DisplayPower::Off);
 }
+
+/// Found in review (#64): an input past its limit when setup ends still gets
+/// the whole grace period, counted from the end of setup.
+#[tokio::test(start_paused = true)]
+async fn expired_input_when_setup_ends() {
+    let policy = DisplayPolicy::new(10 * MINUTE).with_input_limit(5 * MINUTE);
+    let (monitor, display, policies) = start_with_policies(policy.waiting_for_setup(true));
+    monitor.apply(&optical_input(before_start(20 * MINUTE)));
+    wait(Duration::ZERO).await;
+
+    policies.send_replace(policy);
+    wait(Duration::ZERO).await;
+    assert_eq!(display.current(), DisplayPower::On);
+
+    // Another report of the same input mustn't move the start earlier.
+    monitor.apply(&optical_input(before_start(20 * MINUTE)));
+    wait(9 * MINUTE + Duration::from_secs(59)).await;
+    assert_eq!(display.current(), DisplayPower::On);
+    wait(Duration::from_secs(1)).await;
+    assert_eq!(display.current(), DisplayPower::Off);
+}
