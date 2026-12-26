@@ -2,6 +2,7 @@
 // player and an empty data folder, opened from this machine (so it shows
 // the setup code), in landscape and portrait.
 import { type ChildProcess, spawn } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -89,7 +90,7 @@ test.describe.serial('set me up', () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           username: 'admin',
-          password: `e2e-${Math.random().toString(36).slice(2)}`,
+          password: randomUUID(),
           code: setup.code,
         }),
       })
