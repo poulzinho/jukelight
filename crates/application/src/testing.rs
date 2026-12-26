@@ -11,7 +11,12 @@ use futures::{StreamExt, stream};
 use jukelight_domain::{Brand, Content, DeviceSnapshot, Origin, Settings, Timestamp};
 use tokio::sync::{mpsc, watch};
 
-use crate::{Clock, DeviceMonitor, SessionProvider, SettingsRepository, StorageError};
+use std::collections::HashMap;
+
+use crate::{
+    AdminAccount, AdminRepository, Clock, DeviceMonitor, SessionProvider, SettingsRepository,
+    StorageError,
+};
 
 /// A provider whose claim and content are set by the test. Setting the
 /// content publishes an update; the device reports it follows are recorded.
@@ -197,6 +202,48 @@ impl SettingsRepository for InMemorySettings {
             return Err(StorageError("the disk is full".into()));
         }
         *lock(&self.stored) = Some(settings.clone());
+        Ok(())
+    }
+}
+
+/// The admin account and sessions, kept in memory.
+#[derive(Default)]
+pub struct InMemoryAdmin {
+    admin: Mutex<Option<AdminAccount>>,
+    sessions: Mutex<HashMap<String, Timestamp>>,
+}
+
+impl AdminRepository for InMemoryAdmin {
+    fn admin(&self) -> Result<Option<AdminAccount>, StorageError> {
+        Ok(lock(&self.admin).clone())
+    }
+
+    fn create_admin(&self, account: &AdminAccount) -> Result<bool, StorageError> {
+        let mut admin = lock(&self.admin);
+        if admin.is_some() {
+            return Ok(false);
+        }
+        *admin = Some(account.clone());
+        Ok(true)
+    }
+
+    fn remove_admin(&self) -> Result<(), StorageError> {
+        *lock(&self.admin) = None;
+        lock(&self.sessions).clear();
+        Ok(())
+    }
+
+    fn add_session(&self, token_hash: &str, expires_at: Timestamp) -> Result<(), StorageError> {
+        lock(&self.sessions).insert(token_hash.to_owned(), expires_at);
+        Ok(())
+    }
+
+    fn session_expiry(&self, token_hash: &str) -> Result<Option<Timestamp>, StorageError> {
+        Ok(lock(&self.sessions).get(token_hash).copied())
+    }
+
+    fn remove_session(&self, token_hash: &str) -> Result<(), StorageError> {
+        lock(&self.sessions).remove(token_hash);
         Ok(())
     }
 }

@@ -1,5 +1,5 @@
-//! Behaviour every `DeviceMonitor`, every `SessionProvider` and every
-//! `SettingsRepository` must show.
+//! Behaviour every `DeviceMonitor`, `SessionProvider`, `SettingsRepository`
+//! and `AdminRepository` must show.
 //!
 //! Each adapter runs [`device_monitor_contract`] or
 //! [`session_provider_contract`] with a harness that controls the system
@@ -14,9 +14,9 @@ use futures::StreamExt;
 use futures::stream::BoxStream;
 use std::collections::BTreeMap;
 
-use jukelight_domain::{Content, DeviceSnapshot, Settings, SettingsChange};
+use jukelight_domain::{Content, DeviceSnapshot, Settings, SettingsChange, Timestamp};
 
-use crate::{DeviceMonitor, SessionProvider, SettingsRepository};
+use crate::{AdminAccount, AdminRepository, DeviceMonitor, SessionProvider, SettingsRepository};
 
 /// How long the contract waits for an expected snapshot.
 const WAIT: Duration = Duration::from_secs(5);
@@ -224,5 +224,88 @@ pub fn settings_repository_contract(repository: &dyn SettingsRepository) {
         repository.load().expect("load the cleared settings"),
         Some(cleared),
         "a save replaces the stored settings, cleared ones included"
+    );
+}
+
+/// Runs the admin repository contract on an empty repository and panics
+/// with a description of the first broken rule.
+pub fn admin_repository_contract(repository: &dyn AdminRepository) {
+    let account = AdminAccount {
+        username: "admin".into(),
+        password_hash: "$argon2id$v=19$m=19456,t=2,p=1$example$example".into(),
+    };
+    let expires = Timestamp::from_millis(2_000_000_000_000);
+
+    // 1. No admin at first; the first one is created.
+    assert_eq!(
+        repository.admin().expect("read the admin"),
+        None,
+        "no admin at first"
+    );
+    assert!(
+        repository.create_admin(&account).expect("create the admin"),
+        "the first admin is created"
+    );
+    assert_eq!(
+        repository.admin().expect("read the admin"),
+        Some(account.clone()),
+        "the admin reads back as created"
+    );
+
+    // 2. A second admin is refused, and the first stays.
+    let other = AdminAccount {
+        username: "other".into(),
+        password_hash: "other-hash".into(),
+    };
+    assert!(
+        !repository.create_admin(&other).expect("try a second admin"),
+        "a second admin is refused"
+    );
+    assert_eq!(
+        repository.admin().expect("read the admin"),
+        Some(account.clone())
+    );
+
+    // 3. Sessions by hash, with their expiry; removed one by one.
+    repository
+        .add_session("hash-a", expires)
+        .expect("add a session");
+    repository
+        .add_session("hash-b", expires)
+        .expect("add another session");
+    assert_eq!(
+        repository.session_expiry("hash-a").expect("read"),
+        Some(expires)
+    );
+    assert_eq!(repository.session_expiry("unknown").expect("read"), None);
+    repository
+        .remove_session("hash-a")
+        .expect("remove a session");
+    assert_eq!(
+        repository.session_expiry("hash-a").expect("read"),
+        None,
+        "removed"
+    );
+    assert_eq!(
+        repository.session_expiry("hash-b").expect("read"),
+        Some(expires),
+        "others stay"
+    );
+
+    // 4. Removing the admin ends every session; a new admin can follow.
+    repository.remove_admin().expect("remove the admin");
+    assert_eq!(
+        repository.admin().expect("read the admin"),
+        None,
+        "admin removed"
+    );
+    assert_eq!(
+        repository.session_expiry("hash-b").expect("read"),
+        None,
+        "sessions end"
+    );
+    assert!(
+        repository.create_admin(&other).expect("create again"),
+        "setup opens again"
     );
 }
