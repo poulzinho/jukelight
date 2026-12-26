@@ -1,7 +1,7 @@
 use std::fmt;
 use std::future::Future;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use futures::StreamExt;
@@ -123,10 +123,12 @@ struct Inner {
     /// The last group session claimed, kept while the player stays stopped
     /// after it, so a paused group can be held.
     group: std::sync::Mutex<Option<Group>>,
-    /// Counts resets. A poll remembers what it learnt only while the count
-    /// is the one it started with: a poll for a player Jukelight switched
-    /// away from can't bring its answer or group back.
-    generation: AtomicU64,
+    /// Counts resets, and is the lock that makes a reset atomic: `reset`
+    /// counts and clears under it, and a poll takes its player and count,
+    /// remembers what it learnt, and publishes, each under it and only while
+    /// the count is the one it started with. So a poll for a player
+    /// Jukelight switched away from can't bring anything of it back.
+    epoch: std::sync::Mutex<u64>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -174,7 +176,7 @@ impl MusicAssistantProvider {
                 answer: watch::Sender::new(None),
                 held_since: std::sync::Mutex::new(None),
                 reachable: AtomicBool::new(true),
-                generation: AtomicU64::new(0),
+                epoch: std::sync::Mutex::new(0),
                 group: std::sync::Mutex::new(None),
             }),
         })
@@ -202,54 +204,63 @@ async fn run(inner: std::sync::Weak<Inner>, mut followed: watch::Receiver<Option
     let mut cache = Cache::default();
     let mut reachable = true;
     loop {
-        let (player_key, mode) = {
-            let Ok(key) = followed.wait_for(Option::is_some).await else {
-                return;
-            };
-            key.clone().unwrap_or((String::new(), Mode::Claimed))
-        };
-        let held = matches!(mode, Mode::Held(_));
+        if followed.wait_for(Option::is_some).await.is_err() {
+            return;
+        }
         let Some(provider) = inner.upgrade() else {
             return;
         };
+        // The player and the count together, so a reset can't fall between.
+        let (player_key, mode, generation) = {
+            let epoch = provider.epoch();
+            let Some((key, mode)) = followed.borrow().clone() else {
+                continue;
+            };
+            (key, mode, *epoch)
+        };
+        let held = matches!(mode, Mode::Held(_));
         let started = Instant::now();
-        let generation = provider.generation.load(Ordering::SeqCst);
         let result = provider
             .poll(&player_key, mode, generation, &mut cache)
             .await;
-        // Reset, or following another player (or none), meanwhile: this
-        // answer is stale.
-        if provider.generation.load(Ordering::SeqCst) != generation
-            || followed.borrow().as_ref().map(|(key, _)| key) != Some(&player_key)
         {
-            cache = Cache::default();
-            continue;
-        }
-        match result {
-            Ok(content) => {
-                if !reachable {
-                    tracing::info!("Music Assistant reachable again");
-                }
-                reachable = true;
-                provider.reachable.store(true, Ordering::Relaxed);
-                if held && content.is_none() {
-                    // Music Assistant let go of the group's item: stop following.
-                    provider.release();
-                }
-                provider.publish(content);
-            }
-            Err(error) => {
-                if reachable {
-                    tracing::warn!(%error, "Music Assistant unreachable");
-                } else {
-                    tracing::debug!(%error, "Music Assistant still unreachable");
-                }
-                reachable = false;
-                provider.reachable.store(false, Ordering::Relaxed);
+            // The check and what follows from it, atomic with a reset.
+            let epoch = provider.epoch();
+            // Reset, or following another player (or none), meanwhile: this
+            // answer is stale.
+            if *epoch != generation
+                || followed.borrow().as_ref().map(|(key, _)| key) != Some(&player_key)
+            {
                 cache = Cache::default();
-                provider.publish(None);
-                provider.forget_answer();
+                continue;
             }
+            match result {
+                Ok(content) => {
+                    if !reachable {
+                        tracing::info!("Music Assistant reachable again");
+                    }
+                    reachable = true;
+                    provider.reachable.store(true, Ordering::Relaxed);
+                    if held && content.is_none() {
+                        // Music Assistant let go of the group's item: stop following.
+                        provider.release();
+                    }
+                    provider.publish(content);
+                }
+                Err(error) => {
+                    if reachable {
+                        tracing::warn!(%error, "Music Assistant unreachable");
+                    } else {
+                        tracing::debug!(%error, "Music Assistant still unreachable");
+                    }
+                    reachable = false;
+                    provider.reachable.store(false, Ordering::Relaxed);
+                    cache = Cache::default();
+                    provider.publish(None);
+                    provider.forget_answer();
+                }
+            }
+            drop(epoch);
         }
         let interval = provider.timing.interval;
         drop(provider);
@@ -283,11 +294,11 @@ impl Inner {
     /// ticks `updates` only when that changes.
     fn remember_answer(&self, generation: u64, queue: Option<String>) {
         let at = Instant::now();
-        // Checked under the channel's lock, which `reset` clears through.
+        let epoch = self.epoch();
+        if *epoch != generation {
+            return;
+        }
         self.answer.send_if_modified(|current| {
-            if self.generation.load(Ordering::SeqCst) != generation {
-                return false;
-            }
             let changed = current.as_ref().map(|answer| &answer.queue) != Some(&queue);
             *current = Some(Answer { queue, at });
             changed
@@ -307,11 +318,17 @@ impl Inner {
     /// Remembers a polled group, unless a reset happened since the poll
     /// started; checked under the lock that `reset` clears it through.
     fn remember_polled_group(&self, generation: u64, group: Option<Group>) {
-        if let Ok(mut current) = self.group.lock()
-            && self.generation.load(Ordering::SeqCst) == generation
-        {
-            *current = group;
+        let epoch = self.epoch();
+        if *epoch == generation {
+            self.remember_group(group);
         }
+    }
+
+    /// The reset count, locked: see `epoch`.
+    fn epoch(&self) -> std::sync::MutexGuard<'_, u64> {
+        self.epoch
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// Ends a hold: forgets the group and stops following the player.
@@ -555,8 +572,10 @@ impl SessionProvider for MusicAssistantProvider {
     /// nothing followed. A poll still running for the old player is
     /// ignored when it ends.
     fn reset(&self) {
-        // First, so a poll still running can't remember anything after this.
-        self.inner.generation.fetch_add(1, Ordering::SeqCst);
+        // Counted and cleared under one lock: a poll still running can't
+        // remember or publish anything of the old player after this.
+        let mut epoch = self.inner.epoch();
+        *epoch += 1;
         self.inner.release();
         self.inner.forget_answer();
         self.inner.publish(None);
