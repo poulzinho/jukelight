@@ -5,7 +5,9 @@ While the setup state is "needs admin" and no player is set, or "needs
 player", the kiosk SHALL show a "Set me up" screen instead of the idle
 screen: the admin app's addresses, the step that remains ("Create the
 admin" or "Choose your player"), and the setup code when the backend
-gives it. When the state becomes "ready", or a player is set, it SHALL
+gives it. Whether a player is set comes from the setup state, not from
+the snapshot, which can't tell a missing player from one that hasn't
+reported yet. When the state becomes "ready", or a player is set, it SHALL
 show the usual screens, within 5 seconds and without a reload.
 
 #### Scenario: Fresh install on the kiosk's own browser

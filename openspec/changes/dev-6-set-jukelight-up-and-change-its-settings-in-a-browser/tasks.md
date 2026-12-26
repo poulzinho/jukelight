@@ -10,6 +10,19 @@
 - [x] 1.8 Add `/data` to the image (owned by the `jukelight` user) and a named `jukelight-data` volume to `docker-compose.yml`; verify with `docker compose build` and a start that writes `jukelight.db` into the volume
 - [x] 1.10 Found while applying (1.3): `cargo deny` fails on `main` too, with two new `serde_json` advisories (RUSTSEC-2026-0649 and one more, fixed in 1.0.157) and yanked `serde` 1.0.229; update `serde_json` to 1.0.157 and `serde` to 1.0.230 in `Cargo.lock`; verify with `cargo deny check`
 - [x] 1.11 Found in CI (1.9): the e2e backends run outside Docker, where `/data` doesn't exist, so none started; give each its own temporary `DATA_DIR` in `web/kiosk/e2e/global-setup.ts`; verify with `npx playwright test`
+- [x] 1.12 CodeRabbit on #64: the data folder check overwrote an existing `.jukelight-write-test`; create a uniquely named probe with `create_new` and remove only it (test "An existing probe file stays")
+- [x] 1.13 CodeRabbit on #64: refusals named a reported speaker name, which reached the log through import warnings and storage errors; make every refusal reason value-free (tests: no speaker name in a refusal, a warning or a storage error)
+- [x] 1.14 CodeRabbit on #64: `BLUOS_PORT` wasn't checked without `BLUOS_HOST`; check it on its own (test "Invalid port without a host")
+- [x] 1.15 CodeRabbit on #64: the README's fake-player command and the social-preview script start the binary without `DATA_DIR`; give both a data folder
+- [x] 1.16 CodeRabbit on #64: dropping a BluOS monitor's stream didn't stop its polling task, so a switched-away player could still be asked; stop the task with the stream, and make the supervisor test wait past the polling interval
+- [x] 1.17 CodeRabbit on #64: an expired audio input could end the grace period at once after setup; keep the end of setup as the earliest start of inactivity (test "Expired input when setup ends")
+- [x] 1.18 CodeRabbit on #64: after a switch, the Music Assistant provider kept the old player's group and track; add `SessionProvider::reset`, called on every switch, and clear the provider's per-player state (tests in the monitor and the provider)
+- [x] 1.19 CodeRabbit on #64: `run_with` never returned after both channels closed; return then (test "Both channels close")
+- [x] 1.20 CodeRabbit on #64: two switching tests relied on sleeps; synchronise them with the monitor (a late send fails once the old stream is dropped; the no-player wait is reached before the check)
+- [x] 1.21 CodeRabbit on #64: a player with an empty host and port 0 reported only the host; collect both refusals (`PlayerAddress::new` returns every refused field)
+- [x] 1.22 CodeRabbit on #64: `192.168.1.40:11000` was accepted as a host, and an IPv6 address gave a URL without brackets; refuse an embedded port, accept IPv6 (with or without brackets), and bracket it in the BluOS URLs (tests in the domain and the adapter)
+- [x] 1.23 CodeRabbit on #64: speaker names trimmed the reported name, which then never matched; keep reported names as reported (test "Reported name with spaces")
+- [ ] 1.24 CodeRabbit on #64: the setup state didn't say whether a player is set, so an upgraded install whose player hasn't reported would show "Set me up"; add `player` to `/api/v1/setup` (spec published-api and kiosk-display updated; implemented in layer 2)
 - [ ] 1.9 Verify the layer: `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `cargo deny check`, kiosk lint, typecheck and tests; open the pull request and verify CI is green
 
 ## 2. Admin accounts and the admin API (stack layer 2, DEV-72: application, SQLite adapter, BluOS adapter, HTTP, app)
