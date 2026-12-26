@@ -55,12 +55,13 @@
 
 ## 3. The admin app (stack layer 3, DEV-73: web/admin, HTTP, CI, Docker)
 
-- [ ] 3.1 Scaffold `web/admin` (Vite, React, TypeScript strict, Tailwind v4 with Jukelight's colours in `rem`, ESLint, Vitest, `base: "/admin/"`), the messages file with `t()`, and the failing pseudo-locale test "No text in components"; verify with `npm run lint`, `npm run typecheck` and `npm test` in `web/admin`
-- [ ] 3.2 Embed the admin build in `build.rs` (placeholder without a build); write failing HTTP tests "Open the admin app" and "Reload a page of the app", then serve `/admin` with its fallback; verify with `cargo test -p jukelight-adapter-http`
-- [ ] 3.3 Write failing component tests for every "First wizard" scenario (create the admin with the code field, players found, no player found, test fails, done), then the wizard against a typed API client; verify with the admin app's tests
-- [ ] 3.4 Write failing component tests for "Change the grace period" and "Refused value", then the settings page with the player, grace period, input limit, speaker names and output speaker; plus login and logout; verify with the admin app's tests
+- [x] 3.1 Scaffold `web/admin` (Vite, React, TypeScript strict, Tailwind v4 with Jukelight's colours in `rem`, ESLint, Vitest, `base: "/admin/"`), the messages file with `t()`, and the failing pseudo-locale test "No text in components"; verify with `npm run lint`, `npm run typecheck` and `npm test` in `web/admin`
+- [x] 3.2 Embed the admin build in `build.rs` (placeholder without a build); write failing HTTP tests "Open the admin app" and "Reload a page of the app", then serve `/admin` with its fallback; verify with `cargo test -p jukelight-adapter-http`
+- [x] 3.3 Write failing component tests for every "First wizard" scenario (create the admin with the code field, players found, no player found, test fails, done), then the wizard against a typed API client; verify with the admin app's tests
+- [x] 3.4 Write failing component tests for "Change the grace period" and "Refused value", then the settings page with the player, grace period, input limit, speaker names and output speaker; plus login and logout; verify with the admin app's tests
 - [ ] 3.5 Add Playwright screenshots of each view (fresh setup, player step, settings, a refused value) against the backend with a fake player; verify with `npx playwright test` in `web/admin`
 - [ ] 3.6 Add the admin build stage to the `Dockerfile`; in CI, check the admin app in the web job, rename it "Web apps (lint, typecheck, tests)" together with its check in `.github/rulesets/main.json`, apply the ruleset from the branch, and take the admin screenshots in the e2e job; verify with `.github/rulesets/check-main.sh` and a green CI run
+- [x] 3.8 Found while applying (3.1): the commit scopes had none for the admin app; add `admin` to the scopes in `openspec/config.yaml`
 - [ ] 3.7 Verify the layer (as 1.9, plus the admin app's lint, typecheck and tests); open the pull request and verify CI is green
 
 ## 4. The "Set me up" screen, docs and acceptance (stack layer 4, DEV-74: kiosk, docs, reference host)
