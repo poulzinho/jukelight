@@ -136,9 +136,10 @@ cd web/kiosk
 npm ci
 npm run lint && npm run typecheck && npm test
 
-# Run against the fake player while working on the kiosk
-JUKELIGHT_DEVICE=fake:playing-with-queue cargo run --bin jukelight   # API on :8080
-npm run dev                                                          # kiosk with hot reload
+# Run against the fake player while working on the kiosk (a throwaway
+# data folder: outside Docker there is no /data)
+DATA_DIR=$(mktemp -d) JUKELIGHT_DEVICE=fake:playing-with-queue cargo run --bin jukelight   # API on :8080
+npm run dev                                                                                # kiosk with hot reload
 
 # End-to-end screenshots (landscape and portrait, 4K)
 npm run build && (cd ../.. && cargo build --bin jukelight)
