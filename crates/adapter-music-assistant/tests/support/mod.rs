@@ -41,6 +41,8 @@ pub struct Server {
     player_patch: Option<Value>,
     reachable: bool,
     requests: Vec<(String, Value)>,
+    /// Answers to these commands wait this long.
+    delays: std::collections::HashMap<String, Duration>,
 }
 
 #[derive(Clone)]
@@ -57,6 +59,7 @@ impl TestServer {
             player_patch: None,
             reachable: true,
             requests: Vec::new(),
+            delays: std::collections::HashMap::new(),
         }));
         let app = Router::new()
             .route("/api", post(api))
@@ -80,6 +83,15 @@ impl TestServer {
 
     pub fn patch_player(&self, patch: Value) {
         self.state.lock().unwrap().player_patch = Some(patch);
+    }
+
+    /// Makes answers to `command` wait for `delay`.
+    pub fn delay(&self, command: &str, delay: Duration) {
+        self.state
+            .lock()
+            .unwrap()
+            .delays
+            .insert(command.into(), delay);
     }
 
     pub fn set_reachable(&self, reachable: bool) {
@@ -133,6 +145,10 @@ pub async fn api(
         return StatusCode::UNAUTHORIZED.into_response();
     }
     let command = body["command"].as_str().unwrap_or_default().to_owned();
+    let delay = state.lock().unwrap().delays.get(&command).copied();
+    if let Some(delay) = delay {
+        tokio::time::sleep(delay).await;
+    }
     let mut server = state.lock().unwrap();
     server
         .requests

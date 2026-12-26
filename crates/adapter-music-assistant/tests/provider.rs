@@ -351,6 +351,51 @@ mod paused_groups {
         assert_eq!(provider.content(), None);
     }
 
+    /// Found in review (#64): a poll for the old player that ends after the
+    /// reset can't bring back its answer.
+    #[tokio::test]
+    async fn an_old_answer_after_the_reset_is_ignored() {
+        let server = TestServer::start("group-playing").await;
+        server.delay("players/get", Duration::from_millis(200));
+        let provider = server.provider(TOKEN, FAST);
+        provider.follow(&airplay_device());
+        // The poll waits for players/get.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+
+        provider.reset();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+
+        let other = DeviceSnapshot {
+            player_key: "112233445566".into(),
+            ..airplay_device()
+        };
+        assert!(!provider.claims(&other), "the old answer came back");
+    }
+
+    /// Found in review (#64): nor can it bring back its group.
+    #[tokio::test]
+    async fn an_old_group_after_the_reset_is_ignored() {
+        let server = TestServer::start("group-playing").await;
+        server.delay("player_queues/get", Duration::from_millis(200));
+        let provider = server.provider(TOKEN, FAST);
+        provider.follow(&airplay_device());
+        // The poll has its answer and waits for player_queues/get.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+
+        provider.reset();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+
+        let other = DeviceSnapshot {
+            player_key: "112233445566".into(),
+            ..stopped_on_its_own_queue()
+        };
+        provider.follow(&other);
+        // Long enough for a poll that would hold the old group.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(!provider.claims(&other), "the old group came back");
+        assert_eq!(provider.content(), None);
+    }
+
     #[tokio::test]
     async fn queue_cleared() {
         let server = TestServer::start("group-playing").await;

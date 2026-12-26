@@ -1,7 +1,7 @@
 use std::fmt;
 use std::future::Future;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use futures::StreamExt;
@@ -123,6 +123,10 @@ struct Inner {
     /// The last group session claimed, kept while the player stays stopped
     /// after it, so a paused group can be held.
     group: std::sync::Mutex<Option<Group>>,
+    /// Counts resets. A poll remembers what it learnt only while the count
+    /// is the one it started with: a poll for a player Jukelight switched
+    /// away from can't bring its answer or group back.
+    generation: AtomicU64,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -170,6 +174,7 @@ impl MusicAssistantProvider {
                 answer: watch::Sender::new(None),
                 held_since: std::sync::Mutex::new(None),
                 reachable: AtomicBool::new(true),
+                generation: AtomicU64::new(0),
                 group: std::sync::Mutex::new(None),
             }),
         })
@@ -208,9 +213,15 @@ async fn run(inner: std::sync::Weak<Inner>, mut followed: watch::Receiver<Option
             return;
         };
         let started = Instant::now();
-        let result = provider.poll(&player_key, mode, &mut cache).await;
-        // Followed another player (or none) meanwhile: this answer is stale.
-        if followed.borrow().as_ref().map(|(key, _)| key) != Some(&player_key) {
+        let generation = provider.generation.load(Ordering::SeqCst);
+        let result = provider
+            .poll(&player_key, mode, generation, &mut cache)
+            .await;
+        // Reset, or following another player (or none), meanwhile: this
+        // answer is stale.
+        if provider.generation.load(Ordering::SeqCst) != generation
+            || followed.borrow().as_ref().map(|(key, _)| key) != Some(&player_key)
+        {
             cache = Cache::default();
             continue;
         }
@@ -268,10 +279,15 @@ impl Inner {
     }
 
     /// Remembers which queue Music Assistant plays to the player from during
-    /// an AirPlay session; ticks `updates` only when that changes.
-    fn remember_answer(&self, queue: Option<String>) {
+    /// an AirPlay session, unless a reset happened since the poll started;
+    /// ticks `updates` only when that changes.
+    fn remember_answer(&self, generation: u64, queue: Option<String>) {
         let at = Instant::now();
+        // Checked under the channel's lock, which `reset` clears through.
         self.answer.send_if_modified(|current| {
+            if self.generation.load(Ordering::SeqCst) != generation {
+                return false;
+            }
             let changed = current.as_ref().map(|answer| &answer.queue) != Some(&queue);
             *current = Some(Answer { queue, at });
             changed
@@ -284,6 +300,16 @@ impl Inner {
 
     fn remember_group(&self, group: Option<Group>) {
         if let Ok(mut current) = self.group.lock() {
+            *current = group;
+        }
+    }
+
+    /// Remembers a polled group, unless a reset happened since the poll
+    /// started; checked under the lock that `reset` clears it through.
+    fn remember_polled_group(&self, generation: u64, group: Option<Group>) {
+        if let Ok(mut current) = self.group.lock()
+            && self.generation.load(Ordering::SeqCst) == generation
+        {
             *current = group;
         }
     }
@@ -343,6 +369,7 @@ impl Inner {
         &self,
         player_key: &str,
         mode: Mode,
+        generation: u64,
         cache: &mut Cache,
     ) -> Result<Option<Content>, PollError> {
         let player: api::Player = self
@@ -352,7 +379,7 @@ impl Inner {
         let queue_id = match &mode {
             Mode::Claimed => group_queue.unwrap_or_else(|| player_key.to_owned()),
             Mode::Checking => {
-                self.remember_answer(group_queue.clone());
+                self.remember_answer(generation, group_queue.clone());
                 // A phone's AirPlay: nothing more to ask.
                 let Some(queue_id) = group_queue else {
                     return Ok(None);
@@ -380,10 +407,13 @@ impl Inner {
                     return Ok(None);
                 }
             }
-            Mode::Checking => self.remember_group(item.map(|item| Group {
-                queue: queue_id.clone(),
-                item,
-            })),
+            Mode::Checking => self.remember_polled_group(
+                generation,
+                item.map(|item| Group {
+                    queue: queue_id.clone(),
+                    item,
+                }),
+            ),
             Mode::Claimed => {}
         }
 
@@ -525,6 +555,8 @@ impl SessionProvider for MusicAssistantProvider {
     /// nothing followed. A poll still running for the old player is
     /// ignored when it ends.
     fn reset(&self) {
+        // First, so a poll still running can't remember anything after this.
+        self.inner.generation.fetch_add(1, Ordering::SeqCst);
         self.inner.release();
         self.inner.forget_answer();
         self.inner.publish(None);
