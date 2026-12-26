@@ -22,7 +22,7 @@
 - [x] 1.21 CodeRabbit on #64: a player with an empty host and port 0 reported only the host; collect both refusals (`PlayerAddress::new` returns every refused field)
 - [x] 1.22 CodeRabbit on #64: `192.168.1.40:11000` was accepted as a host, and an IPv6 address gave a URL without brackets; refuse an embedded port, accept IPv6 (with or without brackets), and bracket it in the BluOS URLs (tests in the domain and the adapter)
 - [x] 1.23 CodeRabbit on #64: speaker names trimmed the reported name, which then never matched; keep reported names as reported (test "Reported name with spaces")
-- [ ] 1.24 CodeRabbit on #64: the setup state didn't say whether a player is set, so an upgraded install whose player hasn't reported would show "Set me up"; add `player` to `/api/v1/setup` (spec published-api and kiosk-display updated; implemented in layer 2)
+- [x] 1.24 CodeRabbit on #64: the setup state didn't say whether a player is set, so an upgraded install whose player hasn't reported would show "Set me up"; add `player` to `/api/v1/setup` (spec published-api and kiosk-display updated; implemented in layer 2)
 - [x] 1.25 CodeRabbit on #64, after 1.18: a poll for the old player could still remember its answer or group after the reset; count resets, and let a poll remember only while the count is the one it started with (tests hold an old poll across a reset, in each request)
 - [x] 1.26 CodeRabbit on #64, after 1.20: `yield_now` doesn't guarantee the monitor ran; use paused time, which moves only once every task is idle, as the readiness signal
 - [x] 1.27 CodeRabbit on #64, after 1.25: a reset could still fall between a poll reading its player and its count, or between its last check and publishing; make the reset count a lock, under which `reset` counts and clears, and a poll takes its player and count, remembers, and checks and publishes (stress test: resets at many points of a poll)
@@ -36,6 +36,7 @@
 - [x] 2.4 Write failing HTTP tests for "The kiosk's own browser", "Another machine", "Through a proxy on the same machine" (peer addresses through `ConnectInfo`), "Fresh install, the kiosk's own browser" and "Ready" (`/api/v1/setup`), and every "Admin API" scenario, then the routes, the session cookie and the JSON rule; serve with `into_make_service_with_connect_info`; verify with `cargo test -p jukelight-adapter-http`
 - [x] 2.5 Write failing app tests for `jukelight reset-admin` (removes the admin and sessions, keeps the settings, prints what to do next) and for the admin app's addresses (host name and private IPv4 addresses, with `HTTP_PORT`), then add the subcommand and the addresses; verify with the app tests
 - [ ] 2.6 Switch `docker-compose.yml` to `network_mode: host` without `ports`; verify on the reference host that a request from the kiosk's browser gets the code and one from another machine doesn't, and that discovery lists the player
+- [x] 2.8 Found in CI (2.7): CodeQL flagged the example passwords written in the admin service's and the SQLite adapter's tests as hard-coded passwords; make them at run time
 - [ ] 2.7 Verify the layer (as 1.9); open the pull request and verify CI is green
 
 ## 3. The admin app (stack layer 3, DEV-73: web/admin, HTTP, CI, Docker)
