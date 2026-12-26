@@ -2,6 +2,7 @@
 //! over Server-Sent Events, the artwork proxy endpoint, and the embedded
 //! kiosk.
 
+mod admin;
 mod dto;
 
 use std::convert::Infallible;
@@ -25,6 +26,7 @@ use rust_embed::RustEmbed;
 use tokio::sync::watch;
 use tokio_stream::wrappers::WatchStream;
 
+pub use admin::{AdminApi, admin_router};
 pub use dto::PlayerDto;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
