@@ -129,7 +129,9 @@ async fn new_player_address() {
     .await
     .expect("the new player within 2 seconds");
     let asked = old.requests.load(Ordering::Relaxed);
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    // Past the old monitor's next chance to ask: it waits at least 1 s
+    // between polls.
+    tokio::time::sleep(Duration::from_millis(1500)).await;
     assert_eq!(
         old.requests.load(Ordering::Relaxed),
         asked,

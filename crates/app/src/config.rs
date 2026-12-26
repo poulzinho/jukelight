@@ -144,19 +144,20 @@ impl Seed {
                 .collect(),
         };
 
+        // Checked on its own, so an invalid port warns even without a host.
+        let port = match get("BLUOS_PORT") {
+            None => DEFAULT_PLAYER_PORT,
+            Some(value) => match value.trim().parse::<u16>() {
+                Ok(port) if port > 0 => port,
+                _ => {
+                    seed.warnings.push(format!(
+                        "BLUOS_PORT is not a port number from 1 to 65535; port {DEFAULT_PLAYER_PORT} is used"
+                    ));
+                    DEFAULT_PLAYER_PORT
+                }
+            },
+        };
         if let Some(host) = get("BLUOS_HOST") {
-            let port = match get("BLUOS_PORT") {
-                None => DEFAULT_PLAYER_PORT,
-                Some(value) => match value.trim().parse::<u16>() {
-                    Ok(port) if port > 0 => port,
-                    _ => {
-                        seed.warnings.push(format!(
-                            "BLUOS_PORT is not a port number from 1 to 65535; port {DEFAULT_PLAYER_PORT} is used"
-                        ));
-                        DEFAULT_PLAYER_PORT
-                    }
-                },
-            };
             seed.apply(
                 "BLUOS_HOST",
                 "no player is set",

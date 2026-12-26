@@ -74,10 +74,29 @@ fn check_folder(folder: &Path) -> Result<(), OpenError> {
     if !folder.is_dir() {
         return Err(fail("it doesn't exist or isn't a folder".into()));
     }
-    let probe = folder.join(".jukelight-write-test");
-    std::fs::write(&probe, b"").map_err(|error| fail(format!("it isn't writable ({error})")))?;
-    let _ = std::fs::remove_file(probe);
-    Ok(())
+    // A new file of our own: never one that already exists.
+    for attempt in 0..100u32 {
+        let probe = folder.join(format!(
+            ".jukelight-write-test-{}-{attempt}",
+            std::process::id()
+        ));
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&probe)
+        {
+            Ok(file) => {
+                drop(file);
+                let _ = std::fs::remove_file(probe);
+                return Ok(());
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(fail(format!("it isn't writable ({error})"))),
+        }
+    }
+    Err(fail(
+        "it isn't writable (no free name for a test file)".into(),
+    ))
 }
 
 fn migrate(connection: &mut Connection) -> rusqlite::Result<()> {

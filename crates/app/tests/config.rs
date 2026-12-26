@@ -170,6 +170,27 @@ mod seed {
         }
     }
 
+    /// Found in review (#64).
+    #[test]
+    fn invalid_port_without_a_host() {
+        let config = parse(&[("BLUOS_PORT", "abc")]).unwrap();
+        assert_eq!(config.seed.settings.player(), None);
+        assert_eq!(config.seed.warnings.len(), 1);
+        assert!(config.seed.warnings[0].starts_with("BLUOS_PORT"));
+    }
+
+    /// Found in review (#64): no reported speaker name in the log.
+    #[test]
+    fn warnings_name_no_speaker() {
+        let config = parse(&[("SPEAKER_NAMES", r#"{"Example Portable Speaker": ""}"#)]).unwrap();
+        assert_eq!(config.seed.warnings.len(), 1);
+        assert!(
+            !config.seed.warnings[0].contains("Example"),
+            "{}",
+            config.seed.warnings[0]
+        );
+    }
+
     #[test]
     fn invalid_host() {
         let config = parse(&[("BLUOS_HOST", "http://192.168.1.40/")]).unwrap();

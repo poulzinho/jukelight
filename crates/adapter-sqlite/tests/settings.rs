@@ -93,3 +93,35 @@ fn a_damaged_document_is_an_error_not_settings() {
 
     assert!(error.to_string().contains("damaged"), "{error}");
 }
+
+/// Found in review (#64): checking the folder leaves other files alone.
+#[test]
+fn an_existing_probe_file_stays() {
+    let folder = tempfile::tempdir().unwrap();
+    let existing = folder.path().join(".jukelight-write-test");
+    std::fs::write(&existing, b"keep me").unwrap();
+    drop(Database::open(folder.path()).unwrap());
+    assert_eq!(std::fs::read(&existing).unwrap(), b"keep me");
+}
+
+/// Found in review (#64): a damaged stored speaker name stays out of the error.
+#[test]
+fn a_storage_error_names_no_speaker() {
+    let folder = tempfile::tempdir().unwrap();
+    drop(Database::open(folder.path()).unwrap());
+    let connection = rusqlite::Connection::open(folder.path().join(DATABASE_FILE)).unwrap();
+    connection
+        .execute(
+            "INSERT INTO settings (id, version, document) VALUES (1, 1, \
+             '{\"player\": null, \"graceMinutes\": 10, \"inputLimitMinutes\": 90, \
+             \"speakerNames\": {\"Example Portable Speaker\": \"\"}, \"outputSpeaker\": null}')",
+            [],
+        )
+        .unwrap();
+    drop(connection);
+
+    let error = Database::open(folder.path()).unwrap().load().unwrap_err();
+
+    assert!(error.to_string().contains("invalid"), "{error}");
+    assert!(!error.to_string().contains("Example"), "{error}");
+}

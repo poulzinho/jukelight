@@ -59,6 +59,7 @@ impl SettingsRepository for Database {
                 output_speaker: Some(document.output_speaker),
             })
             .map(Some)
+            // The reasons name no value, so the error may be logged.
             .map_err(|refused| StorageError(format!("the stored settings are invalid: {refused}")))
     }
 
