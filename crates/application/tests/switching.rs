@@ -177,14 +177,13 @@ async fn old_player_keeps_reporting() {
     running.task.abort();
 }
 
-#[tokio::test]
+/// On paused time, Tokio moves the clock only once every task is idle, so
+/// when the hour has passed, the monitor has run and is waiting with no
+/// player: the readiness the checks need.
+#[tokio::test(start_paused = true)]
 async fn no_player_yet() {
     let mut running = start(PlayerMonitor::new(Vec::new()), None);
-    // On this single-threaded test runtime, yielding lets the monitor run
-    // until it waits: then it is in its no-player wait.
-    for _ in 0..10 {
-        tokio::task::yield_now().await;
-    }
+    tokio::time::sleep(Duration::from_secs(3600)).await;
 
     let snapshot = running.published.borrow_and_update().clone();
     assert!(!snapshot.online);
@@ -293,13 +292,13 @@ async fn both_channels_close() {
         .unwrap();
 }
 
-#[tokio::test]
+/// Paused time again: once the clock moves, the monitor has seen the
+/// closed channel and gone back to waiting.
+#[tokio::test(start_paused = true)]
 async fn one_channel_closing_keeps_it_running() {
     let running = start(PlayerMonitor::new(Vec::new()), None);
     drop(running.names);
-    for _ in 0..10 {
-        tokio::task::yield_now().await;
-    }
+    tokio::time::sleep(Duration::from_secs(3600)).await;
     assert!(!running.task.is_finished());
     running.task.abort();
 }
