@@ -196,3 +196,30 @@ fn password_at_rest() {
         );
     }
 }
+
+/// Found in review (#65): sessions are read through the admin, so check
+/// the table itself after removing the admin.
+#[test]
+fn removing_the_admin_deletes_the_session_rows() {
+    use jukelight_application::{AdminAccount, AdminRepository, NewSession};
+    let folder = tempfile::tempdir().unwrap();
+    let database = Database::open(folder.path()).unwrap();
+    let session = NewSession {
+        token_hash: "example-session-hash".into(),
+        expires_at: jukelight_domain::Timestamp::from_millis(u64::MAX / 2),
+    };
+    let account = AdminAccount {
+        id: "example-id".into(),
+        username: "admin".into(),
+        password_hash: "example-hash".into(),
+    };
+    assert!(database.create_admin(&account, &session).unwrap());
+    database.remove_admin().unwrap();
+    drop(database);
+
+    let connection = rusqlite::Connection::open(folder.path().join(DATABASE_FILE)).unwrap();
+    let rows: i64 = connection
+        .query_row("SELECT COUNT(*) FROM sessions", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(rows, 0);
+}

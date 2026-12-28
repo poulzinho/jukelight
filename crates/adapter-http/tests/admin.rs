@@ -633,6 +633,27 @@ mod admin_api {
     }
 
     #[tokio::test]
+    async fn log_out_without_a_session() {
+        let fixture = fixture();
+        let session = create_admin(&fixture).await;
+        let logout = send(
+            &fixture.api,
+            PHONE,
+            json_request("POST", "/api/v1/admin/logout", None, &json!({})),
+        )
+        .await;
+        assert_eq!(logout.status, StatusCode::NO_CONTENT);
+        assert!(logout.cookie.unwrap().contains("Max-Age=0"));
+        let still = send(
+            &fixture.api,
+            PHONE,
+            get("/api/v1/admin/session", Some(&session)),
+        )
+        .await;
+        assert_eq!(still.status, StatusCode::OK, "other sessions stay");
+    }
+
+    #[tokio::test]
     async fn logout_needs_json_too() {
         let fixture = fixture();
         let session = create_admin(&fixture).await;
