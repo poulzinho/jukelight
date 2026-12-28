@@ -7,7 +7,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use jukelight::{admin_addresses, reset_admin};
 use jukelight_adapter_sqlite::Database;
-use jukelight_application::{AdminAccount, AdminRepository, SettingsRepository};
+use jukelight_application::{AdminAccount, AdminRepository, NewSession, SettingsRepository};
 use jukelight_domain::{Settings, SettingsChange, Timestamp};
 
 #[test]
@@ -22,13 +22,17 @@ fn reset_admin_removes_the_admin_and_keeps_the_settings() {
         .unwrap();
     database.save(&settings).unwrap();
     database
-        .create_admin(&AdminAccount {
-            username: "admin".into(),
-            password_hash: "example-hash".into(),
-        })
-        .unwrap();
-    database
-        .add_session("example-session-hash", Timestamp::from_millis(u64::MAX / 2))
+        .create_admin(
+            &AdminAccount {
+                id: "example-id".into(),
+                username: "admin".into(),
+                password_hash: "example-hash".into(),
+            },
+            &NewSession {
+                token_hash: "example-session-hash".into(),
+                expires_at: Timestamp::from_millis(u64::MAX / 2),
+            },
+        )
         .unwrap();
     drop(database);
 
@@ -36,10 +40,7 @@ fn reset_admin_removes_the_admin_and_keeps_the_settings() {
 
     let database = Database::open(folder.path()).unwrap();
     assert_eq!(database.admin().unwrap(), None);
-    assert_eq!(
-        database.session_expiry("example-session-hash").unwrap(),
-        None
-    );
+    assert_eq!(database.session("example-session-hash").unwrap(), None);
     assert_eq!(database.load().unwrap(), Some(settings));
     assert!(message.contains("admin app"), "{message}");
 }
@@ -65,8 +66,8 @@ fn addresses_from_the_host_name_and_private_addresses() {
         &[
             IpAddr::V4(Ipv4Addr::new(192, 168, 1, 10)),
             IpAddr::V4(Ipv4Addr::LOCALHOST),
-            IpAddr::V4(Ipv4Addr::new(172, 17, 0, 1)),
-            IpAddr::V4(Ipv4Addr::new(203, 0, 113, 5)),
+            IpAddr::V4(Ipv4Addr::new(192, 168, 1, 5)),
+            IpAddr::V4(Ipv4Addr::UNSPECIFIED),
             IpAddr::V6(Ipv6Addr::LOCALHOST),
             IpAddr::V4(Ipv4Addr::new(192, 168, 1, 10)),
         ],
@@ -76,7 +77,7 @@ fn addresses_from_the_host_name_and_private_addresses() {
         addresses,
         [
             "http://jukelight.local:8080/admin",
-            "http://172.17.0.1:8080/admin",
+            "http://192.168.1.5:8080/admin",
             "http://192.168.1.10:8080/admin",
         ]
     );
@@ -92,8 +93,8 @@ fn a_host_name_with_a_domain() {
 fn no_usable_host_name() {
     for name in [None, Some(""), Some("localhost")] {
         assert_eq!(
-            admin_addresses(name, &[IpAddr::V4(Ipv4Addr::new(10, 0, 0, 5))], 8080),
-            ["http://10.0.0.5:8080/admin"]
+            admin_addresses(name, &[IpAddr::V4(Ipv4Addr::new(192, 168, 1, 5))], 8080),
+            ["http://192.168.1.5:8080/admin"]
         );
     }
 }

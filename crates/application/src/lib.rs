@@ -18,8 +18,9 @@ pub use display::{DisplayController, DisplayHandle};
 pub use monitor::{DeviceSlot, PlayerHandle, PlayerMonitor};
 pub use names::SpeakerNames;
 pub use ports::{
-    AdminAccount, AdminRepository, ArtworkError, ArtworkId, ArtworkSize, ArtworkSource, BrandLogos,
-    Clock, DeviceMonitor, FoundPlayer, Image, PlayerDiscovery, PlayerProbe, ProbeError,
-    ProbedPlayer, SessionProvider, SettingsRepository, StorageError, SystemClock,
+    AdminAccount, AdminRepository, AdminSession, ArtworkError, ArtworkId, ArtworkSize,
+    ArtworkSource, BrandLogos, Clock, DeviceMonitor, FoundPlayer, Image, NewSession,
+    PlayerDiscovery, PlayerProbe, ProbeError, ProbedPlayer, SessionProvider, SettingsRepository,
+    StorageError, SystemClock,
 };
 pub use settings::{ChangeError, Opened, SettingsService};

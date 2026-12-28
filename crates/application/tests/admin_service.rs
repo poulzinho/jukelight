@@ -465,10 +465,7 @@ mod login_and_sessions {
     fn only_the_tokens_hash_is_stored() {
         let fixture = with_admin();
         let session = fixture.service.login(OWNER, "admin", &PASSWORD).unwrap();
-        assert_eq!(
-            fixture.repository.session_expiry(&session.token).unwrap(),
-            None
-        );
+        assert_eq!(fixture.repository.session(&session.token).unwrap(), None);
     }
 }
 
@@ -525,4 +522,197 @@ fn the_window_lasts_15_minutes() {
         .create_admin(OWNER, &new_admin(None))
         .unwrap();
     let _ = Duration::ZERO;
+}
+
+mod found_in_review {
+    use std::sync::{Mutex, mpsc};
+
+    use jukelight_application::{AdminAccount, AdminSession, NewSession, StorageError};
+
+    use super::*;
+
+    type Hook = Box<dyn FnOnce(&InMemoryAdmin) + Send>;
+
+    /// Runs a hook once, right after the next read of the admin: what
+    /// another request or `reset-admin` might do at that moment.
+    #[derive(Default)]
+    struct Interleaved {
+        inner: InMemoryAdmin,
+        hook: Mutex<Option<Hook>>,
+    }
+
+    impl Interleaved {
+        fn after_next_read(&self, hook: impl FnOnce(&InMemoryAdmin) + Send + 'static) {
+            *self.hook.lock().unwrap() = Some(Box::new(hook));
+        }
+    }
+
+    impl AdminRepository for Interleaved {
+        fn admin(&self) -> Result<Option<AdminAccount>, StorageError> {
+            let admin = self.inner.admin();
+            let hook = self.hook.lock().unwrap().take();
+            if let Some(hook) = hook {
+                hook(&self.inner);
+            }
+            admin
+        }
+        fn create_admin(&self, a: &AdminAccount, s: &NewSession) -> Result<bool, StorageError> {
+            self.inner.create_admin(a, s)
+        }
+        fn remove_admin(&self) -> Result<(), StorageError> {
+            self.inner.remove_admin()
+        }
+        fn add_session(&self, id: &str, s: &NewSession) -> Result<bool, StorageError> {
+            self.inner.add_session(id, s)
+        }
+        fn session(&self, hash: &str) -> Result<Option<AdminSession>, StorageError> {
+            self.inner.session(hash)
+        }
+        fn remove_session(&self, hash: &str) -> Result<(), StorageError> {
+            self.inner.remove_session(hash)
+        }
+    }
+
+    fn interleaved() -> (Arc<AdminService>, Arc<Interleaved>) {
+        let repository = Arc::new(Interleaved::default());
+        let (_settings, receiver) = watch::channel(Settings::default());
+        let service = Arc::new(AdminService::new(
+            repository.clone(),
+            receiver,
+            false,
+            Arc::new(FixedClock::at(START_MS)),
+        ));
+        (service, repository)
+    }
+
+    fn with_an_admin(service: &AdminService) {
+        let code = service.setup(true).unwrap().code.unwrap();
+        service.create_admin(OWNER, &new_admin(Some(code))).unwrap();
+    }
+
+    fn replacement() -> (AdminAccount, NewSession) {
+        (
+            AdminAccount {
+                id: "replacement".into(),
+                username: "replacement".into(),
+                password_hash: "example-hash".into(),
+            },
+            NewSession {
+                token_hash: "example-hash-of-a-token".into(),
+                expires_at: jukelight_domain::Timestamp::from_millis(u64::MAX / 2),
+            },
+        )
+    }
+
+    /// Found in review (#65): attempts sent at once all passed the lockout
+    /// check before any of them failed.
+    #[test]
+    fn attempts_on_their_way_count() {
+        let (service, repository) = interleaved();
+        with_an_admin(&service);
+        let (sender, results) = mpsc::channel();
+        let others = Arc::clone(&service);
+        // Five wrong guesses arrive while the first attempt checks its
+        // password.
+        repository.after_next_read(move |_| {
+            for _ in 0..5 {
+                let wrong = random_password(16);
+                sender.send(others.login(OTHER, "admin", &wrong)).unwrap();
+            }
+        });
+
+        service.login(OTHER, "admin", &PASSWORD).unwrap();
+
+        let results: Vec<_> = results.try_iter().collect();
+        assert!(
+            results[..4]
+                .iter()
+                .all(|r| matches!(r, Err(AdminError::WrongCredentials))),
+            "four more guesses are checked"
+        );
+        assert!(
+            matches!(results[4], Err(AdminError::TooManyAttempts)),
+            "the sixth attempt is refused: five were on their way"
+        );
+    }
+
+    /// Found in review (#65): a login that checked the old password stored
+    /// its session after `reset-admin`, and it worked for the next admin.
+    #[test]
+    fn a_login_overtaken_by_a_reset_gets_no_session() {
+        let (service, repository) = interleaved();
+        with_an_admin(&service);
+        repository.after_next_read(|inner| {
+            inner.remove_admin().unwrap();
+            let (account, session) = replacement();
+            assert!(inner.create_admin(&account, &session).unwrap());
+        });
+
+        let result = service.login(OWNER, "admin", &PASSWORD);
+
+        assert!(
+            matches!(result, Err(AdminError::WrongCredentials)),
+            "{result:?}"
+        );
+    }
+
+    /// Found in review (#65): an old session never works for the next admin.
+    #[test]
+    fn an_old_session_never_works_for_the_next_admin() {
+        let fixture = fresh();
+        let code = code_for_the_kiosk(&fixture);
+        let old = fixture
+            .service
+            .create_admin(OWNER, &new_admin(Some(code)))
+            .unwrap();
+        fixture.repository.remove_admin().unwrap();
+        let code = code_for_the_kiosk(&fixture);
+        let new = fixture
+            .service
+            .create_admin(OWNER, &new_admin(Some(code)))
+            .unwrap();
+
+        assert_eq!(fixture.service.check(&old.token).unwrap(), None);
+        assert_eq!(
+            fixture.service.check(&new.token).unwrap().as_deref(),
+            Some("admin")
+        );
+    }
+
+    /// Found in review (#65): a creation without the code that was let in
+    /// before the kiosk received the code could finish afterwards; now the
+    /// kiosk's request waits, and the creation is one step.
+    #[test]
+    fn the_kiosk_waits_for_a_creation_on_its_way() {
+        let (service, repository) = interleaved();
+        let kiosk = Arc::clone(&service);
+        let (sender, answer) = mpsc::channel();
+        repository.after_next_read(move |_| {
+            std::thread::spawn(move || sender.send(kiosk.setup(true).unwrap()).unwrap());
+            std::thread::sleep(Duration::from_millis(100));
+        });
+
+        service.create_admin(OTHER, &new_admin(None)).unwrap();
+
+        let seen = answer.recv().unwrap();
+        assert_eq!(seen.code, None, "no code once the admin exists");
+        assert_eq!(seen.state, SetupState::NeedsPlayer);
+    }
+
+    /// Found in review (#65): a server started with an admin noticed
+    /// `reset-admin` only after a setup request.
+    #[test]
+    fn a_reset_after_a_start_with_an_admin_opens_a_new_window() {
+        let repository = Arc::new(InMemoryAdmin::default());
+        let (account, session) = replacement();
+        assert!(repository.create_admin(&account, &session).unwrap());
+        let clock = Arc::new(FixedClock::at(START_MS));
+        let (_settings, receiver) = watch::channel(Settings::default());
+        let service = AdminService::new(repository.clone(), receiver, false, clock.clone());
+        clock.set(START_MS + 20 * MINUTE_MS);
+
+        repository.remove_admin().unwrap();
+
+        service.create_admin(OWNER, &new_admin(None)).unwrap();
+    }
 }

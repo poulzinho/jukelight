@@ -9,7 +9,7 @@ use jukelight_domain::{Settings, Timestamp};
 use sha2::{Digest, Sha256};
 use tokio::sync::watch;
 
-use crate::{AdminAccount, AdminRepository, Clock, StorageError};
+use crate::{AdminAccount, AdminRepository, Clock, NewSession, StorageError};
 
 /// The setup code's characters: no 0, O, 1, I or L, which look alike.
 pub const SETUP_CODE_ALPHABET: &str = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
@@ -112,16 +112,19 @@ impl AdminService {
         clock: Arc<dyn Clock>,
     ) -> Self {
         let now = clock.now();
+        // Noted at start, so a `reset-admin` before any setup request still
+        // opens a new window.
+        let admin_seen = matches!(repository.admin(), Ok(Some(_)));
         Self {
             repository,
             settings,
             fake_player,
             clock,
             setup: Mutex::new(Setup {
-                code: Some(new_code()),
+                code: (!admin_seen).then(new_code),
                 window_opened: now,
                 code_given: false,
-                admin_seen: false,
+                admin_seen,
             }),
             failures: Mutex::new(HashMap::new()),
         }
@@ -130,8 +133,9 @@ impl AdminService {
     /// The setup state; with the code for a request from this machine
     /// while no admin exists.
     pub fn setup(&self, from_this_machine: bool) -> Result<SetupView, StorageError> {
+        let mut setup = lock(&self.setup);
         let admin = self.repository.admin()?.is_some();
-        let mut setup = self.current_setup(admin);
+        self.bring_up_to_date(&mut setup, admin);
         let code = match (&setup.code, from_this_machine) {
             (Some(code), true) => Some(code.clone()),
             _ => None,
@@ -139,6 +143,7 @@ impl AdminService {
         if code.is_some() {
             setup.code_given = true;
         }
+        drop(setup);
         let player = self.fake_player || self.settings.borrow().player().is_some();
         let state = match (admin, player) {
             (false, _) => SetupState::NeedsAdmin,
@@ -153,13 +158,9 @@ impl AdminService {
     }
 
     /// Creates the admin and logs it in: with the current code, or without
-    /// one while the setup window is open.
+    /// one while the setup window is open. The admin and its first session
+    /// are stored together.
     pub fn create_admin(&self, from: IpAddr, request: &NewAdmin) -> Result<Session, AdminError> {
-        self.refuse_if_locked(from)?;
-        let admin = self.repository.admin()?.is_some();
-        if admin {
-            return Err(AdminError::AdminExists);
-        }
         let username = request.username.trim();
         if username.is_empty() || username.chars().count() > MAX_USERNAME_CHARS {
             return Err(AdminError::InvalidUsername);
@@ -167,38 +168,39 @@ impl AdminService {
         if request.password.chars().count() < MIN_PASSWORD_CHARS {
             return Err(AdminError::ShortPassword);
         }
-        {
-            let setup = self.current_setup(admin);
-            let now = self.clock.now();
-            match (&request.code, &setup.code) {
-                (Some(sent), Some(code)) if same(sent.trim(), code) => {}
-                (Some(_), _) => {
-                    drop(setup);
-                    self.record_failure(from);
-                    return Err(AdminError::WrongCode);
-                }
-                (None, _) if setup.code_given => {
-                    drop(setup);
-                    self.record_failure(from);
-                    return Err(AdminError::WrongCode);
-                }
-                (None, _) if now.since(setup.window_opened) >= SETUP_WINDOW => {
-                    return Err(AdminError::SetupClosed);
-                }
-                (None, _) => {}
+        let attempt = self.begin_attempt(from)?;
+        // Held until the admin is stored: a browser on this machine that
+        // receives the code meanwhile closes the window for requests still
+        // on their way, not only for later ones.
+        let mut setup = lock(&self.setup);
+        let admin = self.repository.admin()?.is_some();
+        if admin {
+            return Err(AdminError::AdminExists);
+        }
+        self.bring_up_to_date(&mut setup, admin);
+        let now = self.clock.now();
+        match (&request.code, &setup.code) {
+            (Some(sent), Some(code)) if same(sent.trim(), code) => {}
+            (Some(_), _) => return Err(attempt.failed(AdminError::WrongCode)),
+            (None, _) if setup.code_given => return Err(attempt.failed(AdminError::WrongCode)),
+            (None, _) if now.since(setup.window_opened) >= SETUP_WINDOW => {
+                return Err(AdminError::SetupClosed);
             }
+            (None, _) => {}
         }
         let account = AdminAccount {
+            id: random_hex::<16>()?,
             username: username.to_owned(),
             password_hash: hash_password(&request.password)?,
         };
-        if !self.repository.create_admin(&account)? {
+        let (session, stored) = self.new_session()?;
+        if !self.repository.create_admin(&account, &stored)? {
             return Err(AdminError::AdminExists);
         }
-        // Drops the code now that an admin exists.
-        drop(self.current_setup(true));
-        self.clear_failures(from);
-        self.start_session()
+        self.bring_up_to_date(&mut setup, true);
+        drop(setup);
+        attempt.succeeded();
+        Ok(session)
     }
 
     /// Logs the admin in. The same answer for an unknown username as for a
@@ -209,41 +211,46 @@ impl AdminService {
         username: &str,
         password: &str,
     ) -> Result<Session, AdminError> {
-        self.refuse_if_locked(from)?;
+        let attempt = self.begin_attempt(from)?;
         let account = self.repository.admin()?;
-        let verified = account.as_ref().is_some_and(|account| {
+        let verified = account.filter(|account| {
             // Verify even for a wrong username, so the answer takes as long.
             let matches = verify_password(password, &account.password_hash);
             matches && account.username == username.trim()
         });
-        if !verified {
-            self.record_failure(from);
+        let Some(account) = verified else {
+            return Err(attempt.failed(AdminError::WrongCredentials));
+        };
+        let (session, stored) = self.new_session()?;
+        // Refused when `reset-admin` removed this admin since the password
+        // was checked: its session must not work for the next admin.
+        if !self.repository.add_session(&account.id, &stored)? {
             return Err(AdminError::WrongCredentials);
         }
-        self.clear_failures(from);
-        self.start_session()
+        attempt.succeeded();
+        Ok(session)
     }
 
     pub fn logout(&self, token: &str) -> Result<(), StorageError> {
         self.repository.remove_session(&token_hash(token))
     }
 
-    /// The admin's username for a valid session, or `None`.
+    /// The admin's username for a valid session of the current admin, or
+    /// `None`.
     pub fn check(&self, token: &str) -> Result<Option<String>, StorageError> {
-        let Some(expires_at) = self.repository.session_expiry(&token_hash(token))? else {
+        let Some(session) = self.repository.session(&token_hash(token))? else {
             return Ok(None);
         };
-        if self.clock.now() >= expires_at {
+        if self.clock.now() >= session.expires_at {
             return Ok(None);
         }
-        Ok(self.repository.admin()?.map(|account| account.username))
+        Ok(Some(session.username))
     }
 
-    /// The setup, brought up to date with whether an admin exists: a code
-    /// is dropped once one does, and a new code and window start once it
-    /// is removed.
-    fn current_setup(&self, admin: bool) -> MutexGuard<'_, Setup> {
-        let mut setup = lock(&self.setup);
+    /// Brings the setup up to date with whether an admin exists: a code is
+    /// dropped once one does, and a new code and window start once it is
+    /// removed.
+    fn bring_up_to_date(&self, setup: &mut Setup, admin: bool) {
         if admin {
             setup.code = None;
             setup.admin_seen = true;
@@ -255,43 +262,89 @@ impl AdminService {
                 admin_seen: false,
             };
         }
-        setup
     }
 
-    fn start_session(&self) -> Result<Session, AdminError> {
-        let mut bytes = [0u8; 32];
-        getrandom::fill(&mut bytes).map_err(|error| StorageError(error.to_string()))?;
-        let token = hex(&bytes);
+    /// A new session: the token for the cookie, and its hash to store.
+    fn new_session(&self) -> Result<(Session, NewSession), StorageError> {
+        let token = random_hex::<32>()?;
         let expires_at = self.clock.now().plus(SESSION);
-        self.repository
-            .add_session(&token_hash(&token), expires_at)?;
-        Ok(Session { token, expires_at })
+        let stored = NewSession {
+            token_hash: token_hash(&token),
+            expires_at,
+        };
+        Ok((Session { token, expires_at }, stored))
     }
 
-    fn refuse_if_locked(&self, from: IpAddr) -> Result<(), AdminError> {
-        let now = self.clock.now();
-        let failures = lock(&self.failures);
-        match failures.get(&from).and_then(|f| f.locked_until) {
-            Some(until) if now < until => Err(AdminError::TooManyAttempts),
-            _ => Ok(()),
-        }
-    }
-
-    fn record_failure(&self, from: IpAddr) {
+    /// Counts an attempt before the password or code is checked, so
+    /// attempts sent at once can't all pass the lockout check before any
+    /// of them fails. Refused while the address is locked.
+    fn begin_attempt(&self, from: IpAddr) -> Result<Attempt<'_>, AdminError> {
         let now = self.clock.now();
         let mut failures = lock(&self.failures);
         let entry = failures.entry(from).or_default();
         if entry.locked_until.is_some_and(|until| now >= until) {
             *entry = Failures::default();
         }
+        if entry.locked_until.is_some() {
+            return Err(AdminError::TooManyAttempts);
+        }
         entry.in_a_row += 1;
         if entry.in_a_row >= MAX_FAILURES {
             entry.locked_until = Some(now.plus(LOCKOUT));
         }
+        Ok(Attempt {
+            service: self,
+            from,
+            outcome: Outcome::NotAGuess,
+        })
+    }
+}
+
+/// An attempt counted as a failure in advance. A wrong password or code
+/// keeps it counted ([`Attempt::failed`]), success clears the address's
+/// failures ([`Attempt::succeeded`]), and anything else (an error, a
+/// closed window) gives it back when dropped.
+struct Attempt<'a> {
+    service: &'a AdminService,
+    from: IpAddr,
+    outcome: Outcome,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Outcome {
+    NotAGuess,
+    Failed,
+    Succeeded,
+}
+
+impl Attempt<'_> {
+    fn failed(mut self, error: AdminError) -> AdminError {
+        self.outcome = Outcome::Failed;
+        error
     }
 
-    fn clear_failures(&self, from: IpAddr) {
-        lock(&self.failures).remove(&from);
+    fn succeeded(mut self) {
+        self.outcome = Outcome::Succeeded;
+    }
+}
+
+impl Drop for Attempt<'_> {
+    fn drop(&mut self) {
+        let mut failures = lock(&self.service.failures);
+        match self.outcome {
+            Outcome::Failed => {}
+            Outcome::Succeeded => {
+                failures.remove(&self.from);
+            }
+            Outcome::NotAGuess => {
+                if let Some(entry) = failures.get_mut(&self.from) {
+                    entry.in_a_row = entry.in_a_row.saturating_sub(1);
+                    if entry.in_a_row < MAX_FAILURES {
+                        entry.locked_until = None;
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -327,6 +380,12 @@ fn same(a: &str, b: &str) -> bool {
             .zip(b.bytes())
             .fold(0u8, |diff, (x, y)| diff | (x ^ y))
             == 0
+}
+
+fn random_hex<const N: usize>() -> Result<String, StorageError> {
+    let mut bytes = [0u8; N];
+    getrandom::fill(&mut bytes).map_err(|error| StorageError(error.to_string()))?;
+    Ok(hex(&bytes))
 }
 
 fn hash_password(password: &str) -> Result<String, StorageError> {

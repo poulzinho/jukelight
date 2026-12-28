@@ -14,8 +14,8 @@ use tokio::sync::{mpsc, watch};
 use std::collections::HashMap;
 
 use crate::{
-    AdminAccount, AdminRepository, Clock, DeviceMonitor, SessionProvider, SettingsRepository,
-    StorageError,
+    AdminAccount, AdminRepository, AdminSession, Clock, DeviceMonitor, NewSession, SessionProvider,
+    SettingsRepository, StorageError,
 };
 
 /// A provider whose claim and content are set by the test. Setting the
@@ -210,7 +210,8 @@ impl SettingsRepository for InMemorySettings {
 #[derive(Default)]
 pub struct InMemoryAdmin {
     admin: Mutex<Option<AdminAccount>>,
-    sessions: Mutex<HashMap<String, Timestamp>>,
+    /// By token hash: the admin's id and the expiry.
+    sessions: Mutex<HashMap<String, (String, Timestamp)>>,
 }
 
 impl AdminRepository for InMemoryAdmin {
@@ -218,28 +219,52 @@ impl AdminRepository for InMemoryAdmin {
         Ok(lock(&self.admin).clone())
     }
 
-    fn create_admin(&self, account: &AdminAccount) -> Result<bool, StorageError> {
+    fn create_admin(
+        &self,
+        account: &AdminAccount,
+        session: &NewSession,
+    ) -> Result<bool, StorageError> {
         let mut admin = lock(&self.admin);
         if admin.is_some() {
             return Ok(false);
         }
         *admin = Some(account.clone());
+        lock(&self.sessions).insert(
+            session.token_hash.clone(),
+            (account.id.clone(), session.expires_at),
+        );
         Ok(true)
     }
 
     fn remove_admin(&self) -> Result<(), StorageError> {
-        *lock(&self.admin) = None;
+        let mut admin = lock(&self.admin);
+        *admin = None;
         lock(&self.sessions).clear();
         Ok(())
     }
 
-    fn add_session(&self, token_hash: &str, expires_at: Timestamp) -> Result<(), StorageError> {
-        lock(&self.sessions).insert(token_hash.to_owned(), expires_at);
-        Ok(())
+    fn add_session(&self, account_id: &str, session: &NewSession) -> Result<bool, StorageError> {
+        let admin = lock(&self.admin);
+        if admin.as_ref().is_none_or(|admin| admin.id != account_id) {
+            return Ok(false);
+        }
+        lock(&self.sessions).insert(
+            session.token_hash.clone(),
+            (account_id.to_owned(), session.expires_at),
+        );
+        Ok(true)
     }
 
-    fn session_expiry(&self, token_hash: &str) -> Result<Option<Timestamp>, StorageError> {
-        Ok(lock(&self.sessions).get(token_hash).copied())
+    fn session(&self, token_hash: &str) -> Result<Option<AdminSession>, StorageError> {
+        let admin = lock(&self.admin);
+        let sessions = lock(&self.sessions);
+        Ok(match (admin.as_ref(), sessions.get(token_hash)) {
+            (Some(admin), Some((id, expires_at))) if *id == admin.id => Some(AdminSession {
+                username: admin.username.clone(),
+                expires_at: *expires_at,
+            }),
+            _ => None,
+        })
     }
 
     fn remove_session(&self, token_hash: &str) -> Result<(), StorageError> {

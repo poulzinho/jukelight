@@ -146,26 +146,52 @@ pub trait SettingsRepository: Send + Sync + 'static {
 /// The one admin: the username and the password's hash, never the password.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AdminAccount {
+    /// Random and new for each admin, so a session started by a removed
+    /// admin never works for the next one.
+    pub id: String,
     pub username: String,
     /// A self-describing hash string (algorithm, parameters, salt, hash).
     pub password_hash: String,
 }
 
+/// A session to store: the hash of its token, never the token.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewSession {
+    pub token_hash: String,
+    pub expires_at: Timestamp,
+}
+
+/// A stored session of the current admin.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdminSession {
+    pub username: String,
+    pub expires_at: Timestamp,
+}
+
 /// Where the admin account and its sessions are kept. Sessions are stored
-/// by the hash of their token, so the stored data can't be used to log in.
+/// by the hash of their token, so the stored data can't be used to log in,
+/// and each belongs to the admin that started it.
 pub trait AdminRepository: Send + Sync + 'static {
     fn admin(&self) -> Result<Option<AdminAccount>, StorageError>;
 
-    /// Stores `account` unless an admin exists; `false` when one does.
-    fn create_admin(&self, account: &AdminAccount) -> Result<bool, StorageError>;
+    /// Stores `account` and its first session, both or neither, unless an
+    /// admin exists; `false` when one does.
+    fn create_admin(
+        &self,
+        account: &AdminAccount,
+        session: &NewSession,
+    ) -> Result<bool, StorageError>;
 
     /// Removes the admin and every session.
     fn remove_admin(&self) -> Result<(), StorageError>;
 
-    fn add_session(&self, token_hash: &str, expires_at: Timestamp) -> Result<(), StorageError>;
+    /// Stores a session for the admin with `account_id`; `false`, storing
+    /// nothing, when that admin no longer exists.
+    fn add_session(&self, account_id: &str, session: &NewSession) -> Result<bool, StorageError>;
 
-    /// When the session expires, or `None` for an unknown session.
-    fn session_expiry(&self, token_hash: &str) -> Result<Option<Timestamp>, StorageError>;
+    /// The session, if it belongs to the current admin; `None` for an
+    /// unknown session or one of a removed admin.
+    fn session(&self, token_hash: &str) -> Result<Option<AdminSession>, StorageError>;
 
     fn remove_session(&self, token_hash: &str) -> Result<(), StorageError>;
 }

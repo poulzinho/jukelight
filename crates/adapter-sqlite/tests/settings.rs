@@ -136,20 +136,24 @@ fn sqlite_admin_meets_the_contract() {
 
 #[test]
 fn the_admin_survives_reopening() {
-    use jukelight_application::{AdminAccount, AdminRepository};
+    use jukelight_application::{AdminAccount, AdminRepository, NewSession};
     let folder = tempfile::tempdir().unwrap();
     let account = AdminAccount {
+        id: "example-id".into(),
         username: "admin".into(),
         password_hash: "example-hash".into(),
     };
+    let session = NewSession {
+        token_hash: "example-session-hash".into(),
+        expires_at: jukelight_domain::Timestamp::from_millis(u64::MAX / 2),
+    };
     Database::open(folder.path())
         .unwrap()
-        .create_admin(&account)
+        .create_admin(&account, &session)
         .unwrap();
-    assert_eq!(
-        Database::open(folder.path()).unwrap().admin().unwrap(),
-        Some(account)
-    );
+    let reopened = Database::open(folder.path()).unwrap();
+    assert_eq!(reopened.admin().unwrap(), Some(account));
+    assert!(reopened.session("example-session-hash").unwrap().is_some());
 }
 
 /// Spec: administration, "Create the admin" ("Password at rest").
