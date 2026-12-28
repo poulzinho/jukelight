@@ -3,7 +3,7 @@
 import { act, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import type { Setup } from './api'
-import { useSetup } from './useSetup'
+import { SETUP_REQUEST_DEADLINE_MS, useSetup } from './useSetup'
 
 let answer: Setup
 const fetchSetup = vi.fn(async () => new Response(JSON.stringify(answer), { status: 200 }))
@@ -60,4 +60,40 @@ test('a failed request keeps the last answer and asks again', async () => {
   expect(result.current?.state).toBe('needs-admin')
   await advance(5000)
   expect(fetchSetup.mock.calls.length).toBeGreaterThanOrEqual(3)
+})
+
+// Found in review (#68): a request that never answered stopped the polling.
+test('a request whose answer never comes is given up, and polling goes on', async () => {
+  const { result } = renderHook(() => useSetup())
+  await advance(0)
+  fetchSetup.mockImplementationOnce(() => new Promise<Response>(() => {}))
+  await advance(5000)
+  answer = { state: 'ready', player: true, addresses: [] }
+  await advance(SETUP_REQUEST_DEADLINE_MS + 5000)
+  expect(result.current?.state).toBe('ready')
+})
+
+test('a request whose body never comes is given up, and polling goes on', async () => {
+  const { result } = renderHook(() => useSetup())
+  await advance(0)
+  fetchSetup.mockImplementationOnce(async () => {
+    const response = new Response('{}', { status: 200 })
+    response.json = () => new Promise(() => {})
+    return response
+  })
+  await advance(5000)
+  answer = { state: 'ready', player: true, addresses: [] }
+  await advance(SETUP_REQUEST_DEADLINE_MS + 5000)
+  expect(result.current?.state).toBe('ready')
+})
+
+test('the request is aborted at its deadline', async () => {
+  let signal: AbortSignal | undefined
+  fetchSetup.mockImplementationOnce((_url?: unknown, init?: RequestInit) => {
+    signal = init?.signal ?? undefined
+    return new Promise<Response>(() => {})
+  })
+  renderHook(() => useSetup())
+  await advance(SETUP_REQUEST_DEADLINE_MS)
+  expect(signal?.aborted).toBe(true)
 })
