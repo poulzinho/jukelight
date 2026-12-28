@@ -92,12 +92,29 @@ async fn setup_state(
     }
 }
 
-/// Only a loopback peer without forwarding headers: a proxy on this
-/// machine forwards other machines' requests.
+/// Only a loopback peer without forwarding headers (a proxy on this
+/// machine forwards other machines' requests), addressed to a loopback
+/// name: a page that rebinds its own name to 127.0.0.1 in the kiosk's
+/// browser sends its own name.
 fn from_this_machine(peer: SocketAddr, headers: &HeaderMap) -> bool {
     peer.ip().to_canonical().is_loopback()
         && !headers.contains_key(header::FORWARDED)
         && !headers.contains_key("x-forwarded-for")
+        && headers
+            .get(header::HOST)
+            .and_then(|host| host.to_str().ok())
+            .is_some_and(is_loopback_name)
+}
+
+/// `localhost`, `127.0.0.1` or `[::1]`, with or without a port.
+fn is_loopback_name(host: &str) -> bool {
+    let name = match host.rsplit_once(':') {
+        Some((name, port)) if !name.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) => name,
+        _ => host,
+    };
+    ["localhost", "127.0.0.1", "[::1]"]
+        .iter()
+        .any(|loopback| name.eq_ignore_ascii_case(loopback))
 }
 
 #[derive(Deserialize)]

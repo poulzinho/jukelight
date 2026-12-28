@@ -114,7 +114,14 @@ struct Response {
     body: Value,
 }
 
-async fn send(api: &Router, from: SocketAddr, request: Request<Body>) -> Response {
+/// Sends `request` from `from`; addressed to `localhost:8080`, as the
+/// kiosk's browser does, unless it names another host.
+async fn send(api: &Router, from: SocketAddr, mut request: Request<Body>) -> Response {
+    if !request.headers().contains_key(header::HOST) {
+        request
+            .headers_mut()
+            .insert(header::HOST, "localhost:8080".parse().unwrap());
+    }
     let response = api
         .clone()
         .layer(MockConnectInfo(from))
@@ -243,6 +250,49 @@ mod setup_state {
             assert!(
                 response.body.get("code").is_none(),
                 "{name}: {}",
+                response.body
+            );
+        }
+    }
+
+    /// Found in review (#65): a page that rebinds its own name to 127.0.0.1
+    /// in the kiosk's browser sends that name.
+    #[tokio::test]
+    async fn addressed_to_another_name() {
+        for host in [
+            "attacker.example:8080",
+            "jukelight.local:8080",
+            "192.168.1.10:8080",
+        ] {
+            let request = Request::get("/api/v1/setup")
+                .header(header::HOST, host)
+                .body(Body::empty())
+                .unwrap();
+            let response = send(&fixture().api, KIOSK, request).await;
+            assert!(
+                response.body.get("code").is_none(),
+                "{host}: {}",
+                response.body
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn addressed_to_a_loopback_name() {
+        for host in [
+            "localhost",
+            "127.0.0.1:8080",
+            "[::1]:8080",
+            "LOCALHOST:8080",
+        ] {
+            let request = Request::get("/api/v1/setup")
+                .header(header::HOST, host)
+                .body(Body::empty())
+                .unwrap();
+            let response = send(&fixture().api, KIOSK, request).await;
+            assert!(
+                response.body["code"].is_string(),
+                "{host}: {}",
                 response.body
             );
         }
