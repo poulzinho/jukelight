@@ -140,7 +140,7 @@ the server notices its removal even before any setup request.
 `mdns-sd` for 5 seconds and keeps one IPv4 address per announced
 instance; the probe asks `/SyncStatus` with a 5-second timeout through the
 adapter's parser, accepts only a `SyncStatus` answer from that URL, and
-follows no redirects. The vendor's service name and
+follows no redirects (nor does the monitor of a saved player). The vendor's service name and
 attributes stay in the adapter.
 
 - *Alternative:* LSDP (BluOS's own UDP discovery on port 11430).

@@ -45,6 +45,8 @@
 - [x] 2.14 Found in review (#65): the player address allows characters a URL reads as delimiters (`\`, `%`), and the player test follows redirects; allow only letters, digits, `.`, `-` and `_` in a host name, and don't follow redirects
 - [x] 2.15 Found in review (#65): a page using DNS rebinding in the kiosk's browser reaches Jukelight from loopback; give the code only when the request is addressed to `localhost`, `127.0.0.1` or `[::1]`
 - [x] 2.16 Found in review (#65): tests use example addresses outside 192.168.1.x, and the design says discovery was checked on the reference host before task 2.6; use 192.168.1.x and say the check is planned
+- [x] 2.17 Found in review (#65): when a player announces itself twice with different ports, discovery can pair the lowest address of one announcement with the port of another; keep each address with its own port
+- [x] 2.18 Found in review (#65): the player test follows no redirects, but the monitor of a saved player does; make the monitor follow none either
 - [ ] 2.7 Verify the layer (as 1.9); open the pull request and verify CI is green
 
 ## 3. The admin app (stack layer 3, DEV-73: web/admin, HTTP, CI, Docker)
