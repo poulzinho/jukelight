@@ -158,7 +158,7 @@ cd jukelight
 mkdir -p brand-assets     # your logos (optional): created by you, not by Docker as root
 docker compose up --build -d
 docker compose ps         # "healthy" after about 30 seconds
-curl -s localhost:8080/api/v1/setup
+curl -s localhost:8080/api/v1/player
 ```
 
 No `.env` is needed: Jukelight is set up in a browser. Once the kiosk
@@ -198,9 +198,17 @@ player's address and your names, so don't attach it to a bug report.
 docker compose exec jukelight jukelight reset-admin
 ```
 
-It removes the admin and ends its sessions; the settings stay. The kiosk
-shows the setup code again (within a minute), and the admin app opens with
-"Create the admin".
+It removes the admin and ends its sessions; the settings stay. The admin
+app opens with "Create the admin". The kiosk shows the new setup code on
+its idle screen within a minute: stop playback first, and if the display
+agent has switched the screen off, read the code on the host instead:
+
+```sh
+curl -s localhost:8080/api/v1/setup   # the "code" field
+```
+
+Only a request from the host itself receives the code; once one has, the
+admin can be created only with it.
 
 **After an update** (`git pull` and `docker compose up --build -d`), the
 kiosk reloads by itself: when the open page reconnects to the new backend,

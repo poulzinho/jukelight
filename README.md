@@ -180,7 +180,7 @@ npm run dev                                                                     
 
 # End-to-end screenshots (kiosk: landscape and portrait, 4K; admin app:
 # desktop and phone, with `npm run e2e` in web/admin)
-npm run build && (cd ../.. && cargo build --bin jukelight)
+npm run build && (cd ../admin && npm ci && npm run build) && (cd ../.. && cargo build --bin jukelight)
 npx playwright install chromium
 npm run e2e
 ```
