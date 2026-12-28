@@ -143,10 +143,15 @@ settings SHALL stay.
 
 ### Requirement: Admin API
 The admin API under `/api/v1/admin/` SHALL answer only requests with a
-valid session, except for creating the admin and logging in. Requests
+valid session, except for creating the admin, logging in and logging out
+(which clears the session cookie, valid or not). Requests
 that change something SHALL be refused unless they send JSON. It SHALL
 let the admin read the settings, change them (as one change, all or
 nothing), find players on the network, and test a player's address.
+
+#### Scenario: Log out without a session
+- **WHEN** a request without a valid session sends a JSON logout
+- **THEN** the answer clears the session cookie and changes nothing else
 
 #### Scenario: Without a session
 - **WHEN** a request without a session asks for the settings
