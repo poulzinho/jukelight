@@ -99,7 +99,10 @@ struct Setup {
 
 #[derive(Default)]
 struct Failures {
+    /// Finished failures since the last success.
     in_a_row: u32,
+    /// Attempts still being checked; they count towards the limit.
+    checking: u32,
     locked_until: Option<Timestamp>,
 }
 
@@ -275,23 +278,22 @@ impl AdminService {
         Ok((Session { token, expires_at }, stored))
     }
 
-    /// Counts an attempt before the password or code is checked, so
-    /// attempts sent at once can't all pass the lockout check before any
-    /// of them fails. Refused while the address is locked.
+    /// Counts an attempt as soon as it starts, so attempts sent at once
+    /// can't all pass the lockout check before any of them fails: while
+    /// the failures and the attempts being checked reach the limit, more
+    /// are refused.
     fn begin_attempt(&self, from: IpAddr) -> Result<Attempt<'_>, AdminError> {
         let now = self.clock.now();
         let mut failures = lock(&self.failures);
         let entry = failures.entry(from).or_default();
         if entry.locked_until.is_some_and(|until| now >= until) {
-            *entry = Failures::default();
+            entry.locked_until = None;
+            entry.in_a_row = 0;
         }
-        if entry.locked_until.is_some() {
+        if entry.locked_until.is_some() || entry.in_a_row + entry.checking >= MAX_FAILURES {
             return Err(AdminError::TooManyAttempts);
         }
-        entry.in_a_row += 1;
-        if entry.in_a_row >= MAX_FAILURES {
-            entry.locked_until = Some(now.plus(LOCKOUT));
-        }
+        entry.checking += 1;
         Ok(Attempt {
             service: self,
             from,
@@ -300,10 +302,10 @@ impl AdminService {
     }
 }
 
-/// An attempt counted as a failure in advance. A wrong password or code
-/// keeps it counted ([`Attempt::failed`]), success clears the address's
-/// failures ([`Attempt::succeeded`]), and anything else (an error, a
-/// closed window) gives it back when dropped.
+/// An attempt being checked. A wrong password or code counts as a failure
+/// ([`Attempt::failed`]); success clears the finished failures
+/// ([`Attempt::succeeded`]), not those of attempts still being checked;
+/// anything else (an error, a closed window) counts as nothing.
 struct Attempt<'a> {
     service: &'a AdminService,
     from: IpAddr,
@@ -330,20 +332,27 @@ impl Attempt<'_> {
 
 impl Drop for Attempt<'_> {
     fn drop(&mut self) {
+        let now = self.service.clock.now();
         let mut failures = lock(&self.service.failures);
+        let Some(entry) = failures.get_mut(&self.from) else {
+            return;
+        };
+        entry.checking = entry.checking.saturating_sub(1);
         match self.outcome {
-            Outcome::Failed => {}
-            Outcome::Succeeded => {
-                failures.remove(&self.from);
-            }
-            Outcome::NotAGuess => {
-                if let Some(entry) = failures.get_mut(&self.from) {
-                    entry.in_a_row = entry.in_a_row.saturating_sub(1);
-                    if entry.in_a_row < MAX_FAILURES {
-                        entry.locked_until = None;
-                    }
+            Outcome::NotAGuess => {}
+            Outcome::Failed => {
+                entry.in_a_row += 1;
+                if entry.in_a_row >= MAX_FAILURES {
+                    entry.locked_until = Some(now.plus(LOCKOUT));
                 }
             }
+            Outcome::Succeeded => {
+                entry.in_a_row = 0;
+                entry.locked_until = None;
+            }
+        }
+        if entry.checking == 0 && entry.in_a_row == 0 && entry.locked_until.is_none() {
+            failures.remove(&self.from);
         }
     }
 }

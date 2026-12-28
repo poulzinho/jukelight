@@ -636,6 +636,32 @@ mod found_in_review {
         );
     }
 
+    /// Found in review (#65, follow-up): a success that finished while a
+    /// wrong guess was being checked wiped that guess's count.
+    #[test]
+    fn a_success_doesnt_wipe_guesses_still_being_checked() {
+        let (service, repository) = interleaved();
+        with_an_admin(&service);
+        let owner = Arc::clone(&service);
+        // The right password finishes while a wrong one is being checked.
+        repository.after_next_read(move |_| {
+            owner.login(OTHER, "admin", &PASSWORD).unwrap();
+        });
+        let first = service.login(OTHER, "admin", &random_password(16));
+        assert!(matches!(first, Err(AdminError::WrongCredentials)));
+
+        for _ in 0..4 {
+            let wrong = service.login(OTHER, "admin", &random_password(16));
+            assert!(matches!(wrong, Err(AdminError::WrongCredentials)));
+        }
+
+        let sixth = service.login(OTHER, "admin", &PASSWORD);
+        assert!(
+            matches!(sixth, Err(AdminError::TooManyAttempts)),
+            "the guess being checked during the success counts: {sixth:?}"
+        );
+    }
+
     /// Found in review (#65): a login that checked the old password stored
     /// its session after `reset-admin`, and it worked for the next admin.
     #[test]
@@ -654,6 +680,25 @@ mod found_in_review {
             matches!(result, Err(AdminError::WrongCredentials)),
             "{result:?}"
         );
+    }
+
+    /// Found in review (#65, follow-up): a creation that found no admin,
+    /// overtaken by a reset and a replacement admin, stores nothing.
+    #[test]
+    fn a_creation_overtaken_by_a_replacement_stores_nothing() {
+        let (service, repository) = interleaved();
+        let code = service.setup(true).unwrap().code.unwrap();
+        repository.after_next_read(|inner| {
+            inner.remove_admin().unwrap();
+            let (account, session) = replacement();
+            assert!(inner.create_admin(&account, &session).unwrap());
+        });
+
+        let result = service.create_admin(OWNER, &new_admin(Some(code)));
+
+        assert!(matches!(result, Err(AdminError::AdminExists)), "{result:?}");
+        let admin = repository.admin().unwrap().unwrap();
+        assert_eq!(admin.username, "replacement", "the replacement stays");
     }
 
     /// Found in review (#65): an old session never works for the next admin.
