@@ -99,9 +99,9 @@ is stored in the same transaction as the admin. Requests that change something m
 `Content-Type: application/json`: with `SameSite=Strict`, this stops
 other sites from sending changes, since a cross-site JSON request needs
 a CORS preflight that Jukelight never allows. Failed logins are counted
-per address in memory (5 in a row, then 1 minute); each attempt is
-counted before the password is checked, and given back when it wasn't a
-guess, so attempts sent at once can't all pass the check.
+per address in memory (5 in a row, then 1 minute). Attempts still being
+checked count towards the limit, so attempts sent at once can't all pass
+the check; a success clears only the finished failures.
 
 - *Alternative:* `ADMIN_TOKEN` in the environment, the earlier plan.
   Rejected: it means editing a file, against this change's goal.

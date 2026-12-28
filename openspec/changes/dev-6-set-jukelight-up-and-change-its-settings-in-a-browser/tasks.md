@@ -49,6 +49,8 @@
 - [x] 2.18 Found in review (#65): the player test follows no redirects, but the monitor of a saved player does; make the monitor follow none either
 - [x] 2.19 Found in review (#65): logging out without a session answers 204, while the spec exempts only creating the admin and logging in from needing one; say in the spec that logging out needs no session (it clears the cookie either way) and test it
 - [x] 2.20 Found in review (#65): since sessions are read through the admin, the reset test no longer shows that the session rows are deleted; check the table directly
+- [x] 2.21 Found in review (#65, follow-up to 2.9): a successful login that finishes while wrong guesses are still being checked wipes their advance counts, so they're never counted; count attempts being checked apart from finished failures, and let success clear only the finished ones
+- [x] 2.22 Found in review (#65, follow-up to 2.10): add a test where creating the admin overlaps a reset and a replacement admin
 - [ ] 2.7 Verify the layer (as 1.9); open the pull request and verify CI is green
 
 ## 3. The admin app (stack layer 3, DEV-73: web/admin, HTTP, CI, Docker)
