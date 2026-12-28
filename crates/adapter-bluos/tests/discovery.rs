@@ -78,7 +78,10 @@ fn announced_twice_and_on_several_addresses() {
     let found = players_from(vec![
         announcement(
             "Example Player._musc._tcp.local.",
-            &[Ipv4Addr::new(192, 168, 1, 40), Ipv4Addr::new(10, 0, 0, 40)],
+            &[
+                Ipv4Addr::new(192, 168, 1, 40),
+                Ipv4Addr::new(192, 168, 1, 39),
+            ],
             11000,
         ),
         announcement(
@@ -88,7 +91,7 @@ fn announced_twice_and_on_several_addresses() {
         ),
     ]);
     assert_eq!(found.len(), 1);
-    assert_eq!(found[0].host, "10.0.0.40");
+    assert_eq!(found[0].host, "192.168.1.39");
 }
 
 #[test]
@@ -151,6 +154,36 @@ async fn something_else_answers() {
 #[tokio::test]
 async fn an_error_page() {
     let port = serve(Router::new()).await;
+    let error = BluosProbe::new().probe(&local(port)).await.unwrap_err();
+    assert_eq!(error, ProbeError::NotAPlayer);
+}
+
+/// Found in review (#65): any XML with a name and a MAC address passed.
+#[tokio::test]
+async fn other_xml_with_a_name_answers() {
+    let port = serve(Router::new().route(
+        "/SyncStatus",
+        get(|| async { r#"<other name="Example Player" mac="aa:bb:cc:dd:ee:ff"/>"# }),
+    ))
+    .await;
+    let error = BluosProbe::new().probe(&local(port)).await.unwrap_err();
+    assert_eq!(error, ProbeError::NotAPlayer);
+}
+
+/// Found in review (#65): the test followed a redirect to another endpoint
+/// and reported its answer.
+#[tokio::test]
+async fn a_redirect_is_not_followed() {
+    let body = sync_status();
+    let port = serve(
+        Router::new()
+            .route(
+                "/SyncStatus",
+                get(|| async { axum::response::Redirect::temporary("/elsewhere") }),
+            )
+            .route("/elsewhere", get(move || async move { body })),
+    )
+    .await;
     let error = BluosProbe::new().probe(&local(port)).await.unwrap_err();
     assert_eq!(error, ProbeError::NotAPlayer);
 }

@@ -63,7 +63,7 @@ pub struct PlaylistEntry {
 }
 
 pub fn parse_status(xml: &str) -> Result<Status, ParseError> {
-    let (root, children) = shallow(xml)?;
+    let Shallow { root, children, .. } = shallow(xml)?;
     let etag = root.get("etag").cloned().unwrap_or_default();
     let fields = children
         .into_iter()
@@ -73,7 +73,12 @@ pub fn parse_status(xml: &str) -> Result<Status, ParseError> {
 }
 
 pub fn parse_sync_status(xml: &str) -> Result<Identity, ParseError> {
-    let (root, _) = shallow(xml)?;
+    let Shallow {
+        root_name, root, ..
+    } = shallow(xml)?;
+    if root_name != "SyncStatus" {
+        return Err(ParseError::Missing("SyncStatus"));
+    }
     let name = root
         .get("name")
         .cloned()
@@ -96,6 +101,7 @@ pub fn parse_sync_status(xml: &str) -> Result<Identity, ParseError> {
         sync_stat: root.get("syncStat").cloned(),
         model: root
             .get("modelName")
+            .filter(|model| !model.is_empty())
             .or_else(|| root.get("model"))
             .filter(|model| !model.is_empty())
             .cloned(),
@@ -156,11 +162,20 @@ struct Child {
     text: String,
 }
 
-/// The root element's attributes and the text of its direct children.
-/// Deeper elements (e.g. `<actions>`) are skipped.
-fn shallow(xml: &str) -> Result<(HashMap<String, String>, Vec<Child>), ParseError> {
+/// A document read one level deep.
+struct Shallow {
+    root_name: String,
+    /// The root element's attributes.
+    root: HashMap<String, String>,
+    children: Vec<Child>,
+}
+
+/// The root element's name and attributes, and the text of its direct
+/// children. Deeper elements (e.g. `<actions>`) are skipped.
+fn shallow(xml: &str) -> Result<Shallow, ParseError> {
     let mut reader = Reader::from_str(xml);
     let mut root = None;
+    let mut root_name = String::new();
     let mut children = Vec::new();
     let mut depth = 0usize;
     let mut current: Option<Child> = None;
@@ -170,7 +185,10 @@ fn shallow(xml: &str) -> Result<(HashMap<String, String>, Vec<Child>), ParseErro
             Event::Start(start) => {
                 depth += 1;
                 match depth {
-                    1 => root = Some(attributes(&start)?),
+                    1 => {
+                        root_name = element_name(&start);
+                        root = Some(attributes(&start)?);
+                    }
                     2 => {
                         current = Some(Child {
                             name: element_name(&start),
@@ -181,7 +199,10 @@ fn shallow(xml: &str) -> Result<(HashMap<String, String>, Vec<Child>), ParseErro
                 }
             }
             Event::Empty(empty) => match depth {
-                0 => root = Some(attributes(&empty)?),
+                0 => {
+                    root_name = element_name(&empty);
+                    root = Some(attributes(&empty)?);
+                }
                 1 => children.push(Child {
                     name: element_name(&empty),
                     text: String::new(),
@@ -213,7 +234,11 @@ fn shallow(xml: &str) -> Result<(HashMap<String, String>, Vec<Child>), ParseErro
         }
     }
     let root = root.ok_or(ParseError::Missing("root element"))?;
-    Ok((root, children))
+    Ok(Shallow {
+        root_name,
+        root,
+        children,
+    })
 }
 
 fn element_name(start: &BytesStart<'_>) -> String {

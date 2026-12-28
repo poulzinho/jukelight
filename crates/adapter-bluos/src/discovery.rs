@@ -110,15 +110,26 @@ fn browse(wait: Duration) -> Vec<Announcement> {
     announcements
 }
 
-/// Asks `/SyncStatus` at an address.
-#[derive(Debug, Clone, Default)]
+/// Asks `/SyncStatus` at an address, and only there: redirects aren't
+/// followed.
+#[derive(Debug, Clone)]
 pub struct BluosProbe {
     client: reqwest::Client,
 }
 
 impl BluosProbe {
     pub fn new() -> Self {
-        Self::default()
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap_or_default();
+        Self { client }
+    }
+}
+
+impl Default for BluosProbe {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -128,15 +139,16 @@ impl PlayerProbe for BluosProbe {
         address: &PlayerAddress,
     ) -> BoxFuture<'static, Result<ProbedPlayer, ProbeError>> {
         let client = self.client.clone();
-        let url = format!("{}/SyncStatus", base_url(address.host(), address.port()));
+        let url = sync_status_url(address);
         async move {
+            let url = url.ok_or(ProbeError::NotAPlayer)?;
             let response = client
-                .get(url)
+                .get(url.clone())
                 .timeout(PROBE_TIMEOUT)
                 .send()
                 .await
                 .map_err(|_| ProbeError::NoAnswer)?;
-            if !response.status().is_success() {
+            if !response.status().is_success() || *response.url() != url {
                 return Err(ProbeError::NotAPlayer);
             }
             let body = response.text().await.map_err(|_| ProbeError::NotAPlayer)?;
@@ -148,4 +160,33 @@ impl PlayerProbe for BluosProbe {
         }
         .boxed()
     }
+}
+
+/// `/SyncStatus` at the address, or `None` when the URL would point
+/// anywhere else (another host, port or path).
+fn sync_status_url(address: &PlayerAddress) -> Option<reqwest::Url> {
+    let url = reqwest::Url::parse(&format!(
+        "{}/SyncStatus",
+        base_url(address.host(), address.port())
+    ))
+    .ok()?;
+    let host = url.host_str()?;
+    let host = host
+        .strip_prefix('[')
+        .and_then(|host| host.strip_suffix(']'))
+        .unwrap_or(host);
+    // An IP address may be written in several ways; compare the addresses.
+    let same_host = match (
+        host.parse::<std::net::IpAddr>(),
+        address.host().parse::<std::net::IpAddr>(),
+    ) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => host.eq_ignore_ascii_case(address.host()),
+    };
+    let same = same_host
+        && url.port_or_known_default() == Some(address.port())
+        && url.path() == "/SyncStatus"
+        && url.query().is_none()
+        && url.username().is_empty();
+    same.then_some(url)
 }

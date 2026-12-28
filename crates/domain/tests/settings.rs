@@ -135,6 +135,23 @@ fn player_address_with_a_scheme_or_path() {
     }
 }
 
+/// Found in review (#65): characters a URL reads as delimiters or decodes.
+#[test]
+fn player_address_with_url_characters() {
+    for host in [
+        "192.168.1.40\\SyncStatus",
+        "example%2eplayer.local",
+        "example\tplayer.local",
+        "player\u{0}",
+        "exämple-player.local",
+    ] {
+        assert!(PlayerAddress::new(host, 11000).is_err(), "{host:?}");
+    }
+    for host in ["example-player.local", "Example_Player", "192.168.1.40"] {
+        assert!(PlayerAddress::new(host, 11000).is_ok(), "{host}");
+    }
+}
+
 #[test]
 fn ipv6_addresses() {
     for host in ["fd00::40", "[fd00::40]", " [fd00::40] "] {

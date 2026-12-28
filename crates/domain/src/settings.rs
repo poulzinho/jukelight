@@ -156,7 +156,8 @@ impl Settings {
 }
 
 impl PlayerAddress {
-    /// A host name, an IPv4 address or an IPv6 address (with or without
+    /// A host name (letters, digits, `.`, `-` and `_`: nothing a URL reads
+    /// as a delimiter), an IPv4 address or an IPv6 address (with or without
     /// brackets), without a port, scheme, path or spaces; and a port from 1
     /// to 65535. Trims the host and keeps an IPv6 address without brackets.
     /// Refuses every invalid part.
@@ -172,8 +173,9 @@ impl PlayerAddress {
             refused.push(refuse(SettingField::PlayerAddress, "required"));
         } else if !ipv6
             && (host.len() > MAX_HOST_CHARS
-                || host.contains(char::is_whitespace)
-                || host.contains(['/', '?', '#', '@', ':', '[', ']']))
+                || !host
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_')))
         {
             refused.push(refuse(
                 SettingField::PlayerAddress,

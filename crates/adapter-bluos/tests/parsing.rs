@@ -67,6 +67,17 @@ fn another_bluos_maker() {
     assert_eq!(parse_sync_status(&xml).unwrap().maker, None);
 }
 
+/// Found in review (#65): an empty `modelName` hid `model`.
+#[test]
+fn an_empty_model_name_falls_back_to_the_model() {
+    let xml = fixture("qobuz-native-playing", "syncstatus.xml")
+        .replace(r#"modelName="NODE""#, r#"modelName="""#);
+    assert_eq!(
+        parse_sync_status(&xml).unwrap().model.as_deref(),
+        Some("N130")
+    );
+}
+
 // Spec: device-bluos, "Service brand".
 
 #[test]
