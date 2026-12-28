@@ -187,3 +187,26 @@ async fn a_redirect_is_not_followed() {
     let error = BluosProbe::new().probe(&local(port)).await.unwrap_err();
     assert_eq!(error, ProbeError::NotAPlayer);
 }
+
+/// Found in review (#65): the lowest address was paired with the port of
+/// another announcement.
+#[test]
+fn each_address_keeps_its_own_port() {
+    let found = players_from(vec![
+        announcement(
+            "Example Player._musc._tcp.local.",
+            &[Ipv4Addr::new(192, 168, 1, 40)],
+            11000,
+        ),
+        announcement(
+            "Example Player._musc._tcp.local.",
+            &[Ipv4Addr::new(192, 168, 1, 39)],
+            11001,
+        ),
+    ]);
+    assert_eq!(found.len(), 1);
+    assert_eq!(
+        (found[0].host.as_str(), found[0].port),
+        ("192.168.1.39", 11001)
+    );
+}

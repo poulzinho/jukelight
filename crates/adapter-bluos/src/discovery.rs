@@ -43,10 +43,12 @@ pub fn players_from(announcements: impl IntoIterator<Item = Announcement>) -> Ve
         let Some(address) = announcement.addresses.iter().min().copied() else {
             continue;
         };
+        // The lowest address, with the port of the announcement it came from.
+        let found = (address, announcement.port);
         players
             .entry(name.to_owned())
-            .and_modify(|(known, _)| *known = (*known).min(address))
-            .or_insert((address, announcement.port));
+            .and_modify(|known| *known = (*known).min(found))
+            .or_insert(found);
     }
     players
         .into_iter()
@@ -119,11 +121,9 @@ pub struct BluosProbe {
 
 impl BluosProbe {
     pub fn new() -> Self {
-        let client = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .unwrap_or_default();
-        Self { client }
+        Self {
+            client: crate::monitor::player_client(),
+        }
     }
 }
 
