@@ -61,6 +61,12 @@ export class ApiError extends Error {
   }
 }
 
+/** Sent on `window` when an admin request finds the session ended. */
+export const SESSION_ENDED = 'jukelight:session-ended'
+
+/** Admin requests that answer 401 without a session ending. */
+const NO_SESSION_NEEDED = ['/api/v1/admin/session', '/api/v1/admin/login', '/api/v1/admin/setup']
+
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   let response: Response
   try {
@@ -75,6 +81,14 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   }
   const text = await response.text()
   const data: unknown = text ? safeJson(text) : null
+  if (
+    response.status === 401 &&
+    path.startsWith('/api/v1/admin/') &&
+    !NO_SESSION_NEEDED.includes(path)
+  ) {
+    // Logged out in another tab, or the admin was removed: back to login.
+    window.dispatchEvent(new Event(SESSION_ENDED))
+  }
   if (!response.ok) {
     const problem = (data ?? {}) as { reason?: string; errors?: FieldError[] }
     throw new ApiError(response.status, problem.reason ?? 'unknown', problem.errors ?? [])

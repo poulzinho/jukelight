@@ -26,6 +26,32 @@ function formOf(settings: Settings): Form {
   }
 }
 
+/** Whole minutes from 0 to 1440, as Jukelight accepts them; `null` otherwise. */
+function minutes(text: string): number | null {
+  const value = text.trim()
+  if (!/^\d+$/.test(value)) return null
+  const number = Number(value)
+  return number <= 1440 ? number : null
+}
+
+/** What the app refuses before sending: Jukelight's own reasons, by field. */
+function refusedHere(form: Form): Record<string, string> {
+  const refused: Record<string, string> = {}
+  if (minutes(form.grace) === null) refused['graceMinutes'] = t('minutesRange')
+  if (minutes(form.inputLimit) === null) refused['inputLimitMinutes'] = t('minutesRange')
+  const seen = new Set<string>()
+  for (const row of form.names) {
+    const reported = row.reported.trim()
+    if (reported === '') continue
+    if (seen.has(reported)) {
+      refused['speakerNames'] = t('duplicateSpeaker', { name: reported })
+      break
+    }
+    seen.add(reported)
+  }
+  return refused
+}
+
 function address(player: PlayerAddress): string {
   return player.port === 11000 ? player.host : `${player.host}:${player.port}`
 }
@@ -41,7 +67,10 @@ export function SettingsPage({
   const [settings, setSettings] = useState<Settings | null>(null)
   const [form, setForm] = useState<Form | null>(null)
   const [changingPlayer, setChangingPlayer] = useState(false)
+  // Reasons by field: Jukelight's own (shown as its values), and the
+  // app's checks before sending (from the messages).
   const [fields, setFields] = useState<Record<string, string>>({})
+  const [checked, setChecked] = useState<Record<string, string>>({})
   const [notice, setNotice] = useState<{ kind: 'error' | 'success'; text: string } | null>(null)
   const [busy, setBusy] = useState(false)
 
@@ -59,19 +88,24 @@ export function SettingsPage({
     setSettings(next)
     setForm(formOf(next))
     setFields({})
+    setChecked({})
     setNotice({ kind: 'success', text: t('saved') })
   }
 
   async function save(event: FormEvent) {
     event.preventDefault()
     if (!form) return
-    setBusy(true)
     setNotice(null)
+    const refused = refusedHere(form)
+    setChecked(refused)
+    setFields({})
+    if (Object.keys(refused).length > 0) return
+    setBusy(true)
     try {
       stored(
         await api.saveSettings({
-          graceMinutes: Number(form.grace),
-          inputLimitMinutes: Number(form.inputLimit),
+          graceMinutes: Number(form.grace.trim()),
+          inputLimitMinutes: Number(form.inputLimit.trim()),
           speakerNames: Object.fromEntries(
             form.names
               .filter((row) => row.reported.trim() !== '' || row.name.trim() !== '')
@@ -81,10 +115,10 @@ export function SettingsPage({
         }),
       )
     } catch (failure) {
-      const refused = fieldErrors(failure)
-      setFields(refused)
+      const fromJukelight = fieldErrors(failure)
+      setFields(fromJukelight)
       // Refused fields show their reasons by each field; other failures above.
-      if (Object.keys(refused).length === 0) {
+      if (Object.keys(fromJukelight).length === 0) {
         setNotice({ kind: 'error', text: errorMessage(failure) })
       }
     } finally {
@@ -94,7 +128,9 @@ export function SettingsPage({
 
   async function choosePlayer(player: PlayerAddress) {
     try {
-      stored(await api.saveSettings({ player }))
+      // Only the player changes: unsaved edits of the other settings stay.
+      setSettings(await api.saveSettings({ player }))
+      setNotice({ kind: 'success', text: t('saved') })
       setChangingPlayer(false)
     } catch (failure) {
       setNotice({ kind: 'error', text: errorMessage(failure) })
@@ -102,9 +138,19 @@ export function SettingsPage({
   }
 
   async function logOut() {
-    await api.logout().catch(() => undefined)
+    setNotice(null)
+    try {
+      await api.logout()
+    } catch {
+      setNotice({ kind: 'error', text: t('logoutFailed') })
+      return
+    }
     onLoggedOut()
   }
+
+  /** A field's reason: Jukelight's, or the app's own check. */
+  const reason = (field: string) =>
+    fields[field] ? <Value>{fields[field]}</Value> : (checked[field] ?? null)
 
   const setRow = (index: number, row: Partial<NameRow>) =>
     form &&
@@ -158,7 +204,7 @@ export function SettingsPage({
                 min={0}
                 max={1440}
                 value={form.grace}
-                error={fields['graceMinutes'] && <Value>{fields['graceMinutes']}</Value>}
+                error={reason('graceMinutes')}
                 onChange={(event) => setForm({ ...form, grace: event.target.value })}
               />
               <Field
@@ -168,7 +214,7 @@ export function SettingsPage({
                 min={0}
                 max={1440}
                 value={form.inputLimit}
-                error={fields['inputLimitMinutes'] && <Value>{fields['inputLimitMinutes']}</Value>}
+                error={reason('inputLimitMinutes')}
                 onChange={(event) => setForm({ ...form, inputLimit: event.target.value })}
               />
             </Section>
@@ -202,11 +248,7 @@ export function SettingsPage({
                   </Button>
                 </div>
               ))}
-              {fields['speakerNames'] && (
-                <Notice kind="error">
-                  <Value>{fields['speakerNames']}</Value>
-                </Notice>
-              )}
+              {reason('speakerNames') && <Notice kind="error">{reason('speakerNames')}</Notice>}
               <div className="mb-6">
                 <Button
                   variant="secondary"

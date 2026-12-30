@@ -36,7 +36,7 @@ test.describe.serial('fresh install: the wizard', () => {
   test('create the admin (the code filled in on this machine)', async ({ page }) => {
     await page.goto(`${backend.url}/admin`)
     await expect(page.getByText('Step 1 of 2')).toBeVisible()
-    await expect(page.getByText('the setup code is filled in')).toBeVisible()
+    await expect(page.getByText('Jukelight filled in the setup code')).toBeVisible()
     await expectNoSidewaysScroll(page)
     await screenshot(page, 'create-admin')
   })

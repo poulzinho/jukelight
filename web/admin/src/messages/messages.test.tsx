@@ -80,6 +80,28 @@ describe('no text in components', () => {
     expect(unmarkedTexts()).toEqual([])
   })
 
+  // Found in review (#67): the "Done" view, too.
+  it('done', async () => {
+    fakeBackend({ admin: true, loggedIn: true })
+    render(<App />)
+    await user().click(await screen.findByRole('button', { name: /Example Player/ }))
+    await user().click(await screen.findByRole('button', { name: '⟦Use this player⟧' }))
+    await screen.findByRole('heading', { name: '⟦Jukelight is set up⟧' })
+    expect(unmarkedTexts()).toEqual([])
+  })
+
+  it('a failed load and a failed search', async () => {
+    fakeBackend({ failing: ['GET /api/v1/setup'] })
+    const { unmount } = render(<App />)
+    await screen.findByRole('button', { name: '⟦Try again⟧' })
+    expect(unmarkedTexts()).toEqual([])
+    unmount()
+    fakeBackend({ admin: true, loggedIn: true, failing: ['GET /api/v1/admin/players'] })
+    render(<App />)
+    await screen.findByRole('alert')
+    expect(unmarkedTexts()).toEqual([])
+  })
+
   it('choose the player, none found and a failed test', async () => {
     fakeBackend({ admin: true, loggedIn: true, players: [] })
     render(<App />)
@@ -105,7 +127,7 @@ describe('no text in components', () => {
     await user().clear(grace)
     await user().type(grace, '2000')
     await user().click(screen.getByRole('button', { name: '⟦Save⟧' }))
-    await screen.findByText('expected whole minutes from 0 to 1440')
+    await screen.findByText('⟦expected whole minutes from 0 to 1440⟧')
     await user().click(screen.getByRole('button', { name: '⟦Change the player⟧' }))
     await screen.findByRole('button', { name: /Example Kitchen Player/ })
     expect(unmarkedTexts()).toEqual([])

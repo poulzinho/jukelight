@@ -12,6 +12,10 @@ export interface BackendState {
   probe: (host: string) => ProbedPlayer | 'no-answer' | 'not-a-player'
   settings: Settings
   saved: unknown[]
+  /** Requests ("GET /api/v1/...") that fail as if Jukelight's storage did. */
+  failing: string[]
+  /** When set, a player test answers only once this settles. */
+  probeGate?: Promise<void> | undefined
 }
 
 export const EXAMPLE_PLAYERS: FoundPlayer[] = [
@@ -48,6 +52,7 @@ export function fakeBackend(overrides: Partial<BackendState> = {}): BackendState
         : 'no-answer',
     settings: defaultSettings(),
     saved: [],
+    failing: [],
     ...overrides,
   }
 
@@ -57,6 +62,7 @@ export function fakeBackend(overrides: Partial<BackendState> = {}): BackendState
       const method = init?.method ?? 'GET'
       const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {}
       const route = `${method} ${path}`
+      if (state.failing.includes(route)) return json(500, { reason: 'storage', error: 'storage' })
       if (route === 'GET /api/v1/setup') {
         const player = state.settings.player !== null
         return json(200, {
@@ -93,6 +99,7 @@ export function fakeBackend(overrides: Partial<BackendState> = {}): BackendState
         case 'GET /api/v1/admin/players':
           return json(200, { players: state.players })
         case 'POST /api/v1/admin/players/test': {
+          await state.probeGate
           const answer = state.probe(String(body.host))
           return typeof answer === 'string'
             ? json(422, { reason: answer, error: answer })

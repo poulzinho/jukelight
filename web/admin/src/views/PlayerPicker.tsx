@@ -1,4 +1,4 @@
-import { type FormEvent, useCallback, useEffect, useState } from 'react'
+import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react'
 import { ApiError, api, type FoundPlayer, type PlayerAddress, type ProbedPlayer } from '../api.ts'
 import { Button, Field, Notice, Value } from '../components/ui.tsx'
 import { errorMessage, fieldErrors } from '../errors.ts'
@@ -6,7 +6,10 @@ import { t } from '../messages/t.ts'
 
 const BLUOS_PORT = 11000
 
-type Search = { kind: 'searching' } | { kind: 'done'; players: FoundPlayer[] }
+type Search =
+  | { kind: 'searching' }
+  | { kind: 'done'; players: FoundPlayer[] }
+  | { kind: 'failed'; message: string }
 
 /**
  * Finds players on the network, or takes a typed address, and tests the
@@ -20,12 +23,14 @@ export function PlayerPicker({ onChoose }: { onChoose: (player: PlayerAddress) =
   const [problem, setProblem] = useState<string | null>(null)
   const [fields, setFields] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)
+  // Counts tests and edits: an answer for an earlier one is dropped.
+  const attempt = useRef(0)
 
   // Searching is shown from the start, and again for "Search again".
   const searchNetwork = useCallback(() => {
     api.players().then(
       (players) => setSearch({ kind: 'done', players }),
-      () => setSearch({ kind: 'done', players: [] }),
+      (failure: unknown) => setSearch({ kind: 'failed', message: `${t('searchFailed')} ${errorMessage(failure)}` }),
     )
   }, [])
   const find = () => {
@@ -35,14 +40,25 @@ export function PlayerPicker({ onChoose }: { onChoose: (player: PlayerAddress) =
 
   useEffect(searchNetwork, [searchNetwork])
 
+  /** Forgets a test result once the address it was for is edited. */
+  function forgetTest() {
+    attempt.current += 1
+    setTested(null)
+    setProblem(null)
+    setBusy(false)
+  }
+
   async function test(address: PlayerAddress) {
+    const mine = ++attempt.current
     setBusy(true)
     setTested(null)
     setProblem(null)
     setFields({})
     try {
-      setTested({ address, player: await api.testPlayer(address.host, address.port) })
+      const player = await api.testPlayer(address.host, address.port)
+      if (mine === attempt.current) setTested({ address, player })
     } catch (failure) {
+      if (mine !== attempt.current) return
       if (failure instanceof ApiError && failure.reason === 'no-answer') {
         setProblem(t('noAnswer', { host: address.host }))
       } else if (failure instanceof ApiError && failure.reason === 'not-a-player') {
@@ -53,7 +69,7 @@ export function PlayerPicker({ onChoose }: { onChoose: (player: PlayerAddress) =
         setProblem(errorMessage(failure))
       }
     } finally {
-      setBusy(false)
+      if (mine === attempt.current) setBusy(false)
     }
   }
 
@@ -102,7 +118,8 @@ export function PlayerPicker({ onChoose }: { onChoose: (player: PlayerAddress) =
           </ul>
         </>
       )}
-      {search.kind === 'done' && (
+      {search.kind === 'failed' && <Notice kind="error">{search.message}</Notice>}
+      {search.kind !== 'searching' && (
         <div className="mb-6">
           <Button variant="secondary" onClick={find}>
             {t('searchAgain')}
@@ -119,7 +136,10 @@ export function PlayerPicker({ onChoose }: { onChoose: (player: PlayerAddress) =
           autoComplete="off"
           spellCheck={false}
           error={fields['player.host'] && <Value>{fields['player.host']}</Value>}
-          onChange={(event) => setHost(event.target.value)}
+          onChange={(event) => {
+            setHost(event.target.value)
+            forgetTest()
+          }}
         />
         <Field
           label={t('port')}
@@ -128,7 +148,10 @@ export function PlayerPicker({ onChoose }: { onChoose: (player: PlayerAddress) =
           max={65535}
           value={port}
           error={fields['player.port'] && <Value>{fields['player.port']}</Value>}
-          onChange={(event) => setPort(event.target.value)}
+          onChange={(event) => {
+            setPort(event.target.value)
+            forgetTest()
+          }}
         />
         <Button type="submit" variant="secondary" disabled={busy || host.trim() === ''}>
           {busy ? t('testing') : t('test')}

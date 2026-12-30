@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
-import { api, type Setup } from './api.ts'
-import { Notice, Page } from './components/ui.tsx'
+import { api, SESSION_ENDED, type Setup } from './api.ts'
+import { Button, Notice, Page } from './components/ui.tsx'
 import { errorMessage } from './errors.ts'
 import { t } from './messages/t.ts'
 import { ChoosePlayer } from './views/ChoosePlayer.tsx'
@@ -37,10 +37,19 @@ export default function App() {
 
   useEffect(load, [load])
 
+  // A session that ended elsewhere: load again, which leads to the login.
+  useEffect(() => {
+    window.addEventListener(SESSION_ENDED, load)
+    return () => window.removeEventListener(SESSION_ENDED, load)
+  }, [load])
+
   if (error) {
     return (
       <Page title={t('appName')}>
         <Notice kind="error">{error}</Notice>
+        <Button variant="secondary" onClick={load}>
+          {t('retry')}
+        </Button>
       </Page>
     )
   }
