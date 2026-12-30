@@ -88,6 +88,19 @@ export type Rgb = [number, number, number]
 
 export const PLAYER_URL = '/api/v1/player'
 export const EVENTS_URL = '/api/v1/player/events'
+export const SETUP_URL = '/api/v1/setup'
+
+/**
+ * How far setup has come, the admin app's addresses and, for the kiosk's
+ * own browser while no admin exists, the setup code. `player` says whether
+ * a player is set, which the snapshot can't tell before it reports.
+ */
+export interface Setup {
+  state: 'needs-admin' | 'needs-player' | 'ready'
+  player: boolean
+  addresses: string[]
+  code?: string
+}
 
 /**
  * A brand, as a short identifier such as `qobuz` (`null` when unknown), and

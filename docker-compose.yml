@@ -1,6 +1,7 @@
 # A basic setup: builds Jukelight from source and serves the kiosk on
-# http://<host>:8080. Copy .env.example to .env and set your player's
-# address. Adapt this file to your own setup as needed.
+# http://<host>:8080 and the admin app on http://<host>:8080/admin, where
+# you set it up. .env is optional (see .env.example). Adapt this file to
+# your own setup as needed.
 services:
   jukelight:
     build: .
