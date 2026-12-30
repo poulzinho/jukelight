@@ -65,7 +65,7 @@ fn token_is_not_printed() {
     let token = Token::new(TOKEN);
     assert_eq!(format!("{token:?}"), "[redacted]");
     let config = MusicAssistantConfig {
-        url: "http://192.168.1.50:8095".into(),
+        url: jukelight_domain::MusicAssistantAddress::new("http://192.168.1.50:8095").unwrap(),
         token,
     };
     assert!(!format!("{config:?}").contains(TOKEN));

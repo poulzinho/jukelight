@@ -202,6 +202,7 @@ pub fn settings_repository_contract(repository: &dyn SettingsRepository) {
                 ("Example Web Player".into(), "Office".into()),
             ])),
             output_speaker: Some(Some("Example Speaker".into())),
+            music_assistant: Some(Some("http://192.168.1.50:8095".into())),
         })
         .expect("valid example settings");
     repository.save(&full).expect("save the settings");

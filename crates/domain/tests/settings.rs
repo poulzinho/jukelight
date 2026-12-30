@@ -36,6 +36,7 @@ fn a_valid_change_applies_every_field() {
             input_limit_minutes: Some(0),
             speaker_names: Some(names(&[("Example Portable Speaker", " Kitchen ")])),
             output_speaker: Some(Some(" Example Speaker ".into())),
+            music_assistant: None,
         })
         .unwrap();
     assert_eq!(

@@ -57,6 +57,7 @@ impl SettingsRepository for Database {
                 input_limit_minutes: Some(document.input_limit_minutes),
                 speaker_names: Some(document.speaker_names),
                 output_speaker: Some(document.output_speaker),
+                music_assistant: None,
             })
             .map(Some)
             // The reasons name no value, so the error may be logged.

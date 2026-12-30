@@ -26,6 +26,7 @@ pub struct Settings {
     input_limit: Duration,
     speaker_names: BTreeMap<String, String>,
     output_speaker: Option<String>,
+    music_assistant: Option<MusicAssistantAddress>,
 }
 
 /// Where the player answers.
@@ -35,8 +36,17 @@ pub struct PlayerAddress {
     port: u16,
 }
 
+/// Where Music Assistant answers: an `http` or `https` URL with a host,
+/// without a user name, password, query or fragment, and without a trailing
+/// slash. The scheme and host are lower case.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct MusicAssistantAddress {
+    url: String,
+    host: String,
+}
+
 /// A change of some settings; `None` leaves a setting as it is. For the
-/// player and the output speaker, `Some(None)` clears them.
+/// player, the output speaker and Music Assistant, `Some(None)` clears them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SettingsChange {
     pub player: Option<Option<(String, u16)>>,
@@ -45,6 +55,8 @@ pub struct SettingsChange {
     pub speaker_names: Option<BTreeMap<String, String>>,
     /// A blank name clears it, like `Some(None)`.
     pub output_speaker: Option<Option<String>>,
+    /// Music Assistant's address; changed only together with its token.
+    pub music_assistant: Option<Option<String>>,
 }
 
 /// Which setting a refusal is about.
@@ -56,6 +68,7 @@ pub enum SettingField {
     InputLimit,
     SpeakerNames,
     OutputSpeaker,
+    MusicAssistantAddress,
 }
 
 /// One refused value: the setting and why. The reason never repeats a
@@ -80,6 +93,7 @@ impl Default for Settings {
             input_limit: DEFAULT_INPUT_LIMIT,
             speaker_names: BTreeMap::new(),
             output_speaker: None,
+            music_assistant: None,
         }
     }
 }
@@ -107,6 +121,11 @@ impl Settings {
     /// The speaker on the player's output.
     pub fn output_speaker(&self) -> Option<&str> {
         self.output_speaker.as_deref()
+    }
+
+    /// Where Music Assistant answers, if it is connected.
+    pub fn music_assistant(&self) -> Option<&MusicAssistantAddress> {
+        self.music_assistant.as_ref()
     }
 
     /// These settings with `change` applied, or every refused value. All or
@@ -144,6 +163,13 @@ impl Settings {
             match output_speaker(name) {
                 Ok(name) => next.output_speaker = name,
                 Err(field) => refused.push(field),
+            }
+        }
+        if let Some(address) = change.music_assistant {
+            match address.as_deref().map(MusicAssistantAddress::new) {
+                None => next.music_assistant = None,
+                Some(Ok(address)) => next.music_assistant = Some(address),
+                Some(Err(fields)) => refused.extend(fields.fields),
             }
         }
 
@@ -207,6 +233,88 @@ impl PlayerAddress {
     }
 }
 
+impl MusicAssistantAddress {
+    /// Checks and normalises `text` (trimmed, without a trailing slash).
+    /// The reason never repeats the address: it may hold a password.
+    pub fn new(text: &str) -> Result<Self, Refused> {
+        let refused = || Refused {
+            fields: vec![refuse(
+                SettingField::MusicAssistantAddress,
+                "an http:// or https:// address with a host, without a user name or password",
+            )],
+        };
+        let text = text.trim();
+        let (scheme, rest) = text.split_once("://").ok_or_else(refused)?;
+        let scheme = scheme.to_ascii_lowercase();
+        if !matches!(scheme.as_str(), "http" | "https")
+            || rest.chars().any(|c| c.is_whitespace() || c.is_control())
+            || rest.contains(['?', '#', '@', '\\'])
+        {
+            return Err(refused());
+        }
+        let (authority, path) = rest.find('/').map_or((rest, ""), |at| rest.split_at(at));
+        let (host, port) = split_port(authority).ok_or_else(refused)?;
+        let host = if let Some(inner) = host.strip_prefix('[') {
+            let inner = inner.strip_suffix(']').ok_or_else(refused)?;
+            inner.parse::<Ipv6Addr>().map_err(|_| refused())?;
+            inner.to_ascii_lowercase()
+        } else if !host.is_empty()
+            && host.len() <= MAX_HOST_CHARS
+            && host
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+        {
+            host.to_ascii_lowercase()
+        } else {
+            return Err(refused());
+        };
+        let shown_host = if host.contains(':') {
+            format!("[{host}]")
+        } else {
+            host.clone()
+        };
+        let port = port.map_or(String::new(), |port| format!(":{port}"));
+        let path = path.trim_end_matches('/');
+        Ok(Self {
+            url: format!("{scheme}://{shown_host}{port}{path}"),
+            host,
+        })
+    }
+
+    /// The normalised URL, for example `http://192.168.1.50:8095`.
+    pub fn as_str(&self) -> &str {
+        &self.url
+    }
+
+    /// The host, lower case; an IPv6 address without brackets.
+    pub fn host(&self) -> &str {
+        &self.host
+    }
+}
+
+/// Splits `host[:port]` (the host may be a bracketed IPv6 address). `None`
+/// when the port isn't a number from 1 to 65535.
+fn split_port(authority: &str) -> Option<(&str, Option<u16>)> {
+    let colon = if authority.starts_with('[') {
+        let end = authority.find(']')?;
+        match &authority[end + 1..] {
+            "" => None,
+            rest if rest.starts_with(':') => Some(end + 1),
+            _ => return None,
+        }
+    } else {
+        authority.rfind(':')
+    };
+    let Some(colon) = colon else {
+        return Some((authority, None));
+    };
+    let port = authority[colon + 1..]
+        .parse::<u16>()
+        .ok()
+        .filter(|&port| port != 0)?;
+    Some((&authority[..colon], Some(port)))
+}
+
 impl Refused {
     pub fn fields(&self) -> &[RefusedField] {
         &self.fields
@@ -223,6 +331,7 @@ impl SettingField {
             Self::InputLimit => "audio input limit",
             Self::SpeakerNames => "speaker names",
             Self::OutputSpeaker => "output speaker",
+            Self::MusicAssistantAddress => "Music Assistant address",
         }
     }
 }

@@ -1,4 +1,4 @@
-use jukelight_domain::{DeviceSnapshot, Origin};
+use jukelight_domain::{DeviceSnapshot, MusicAssistantAddress, Origin};
 use reqwest::Url;
 
 /// Decides from configuration alone whether Music Assistant drives a device:
@@ -10,22 +10,11 @@ pub struct ClaimRule {
     host: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum UrlError {
-    #[error("the Music Assistant URL is not a valid URL")]
-    Invalid,
-    #[error("the Music Assistant URL must start with http:// or https://")]
-    NotHttp,
-}
-
 impl ClaimRule {
-    pub fn new(music_assistant_url: &str) -> Result<Self, UrlError> {
-        let url = http_url(music_assistant_url)?;
-        let host = url
-            .host_str()
-            .ok_or(UrlError::Invalid)?
-            .to_ascii_lowercase();
-        Ok(Self { host })
+    pub fn new(music_assistant: &MusicAssistantAddress) -> Self {
+        Self {
+            host: music_assistant.host().to_owned(),
+        }
     }
 
     pub fn claims(&self, device: &DeviceSnapshot) -> bool {
@@ -36,20 +25,13 @@ impl ClaimRule {
             return false;
         };
         !device.player_key.is_empty()
-            && url
-                .host_str()
-                .is_some_and(|host| host.eq_ignore_ascii_case(&self.host))
+            && url.host_str().is_some_and(|host| {
+                host.trim_start_matches('[')
+                    .trim_end_matches(']')
+                    .eq_ignore_ascii_case(&self.host)
+            })
             && url
                 .path_segments()
                 .is_some_and(|mut segments| segments.any(|segment| segment == device.player_key))
     }
-}
-
-/// Parses an `http(s)` URL.
-pub(crate) fn http_url(text: &str) -> Result<Url, UrlError> {
-    let url = Url::parse(text).map_err(|_| UrlError::Invalid)?;
-    if !matches!(url.scheme(), "http" | "https") {
-        return Err(UrlError::NotHttp);
-    }
-    Ok(url)
 }

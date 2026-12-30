@@ -13,7 +13,7 @@ use jukelight_adapter_artwork::{ArtworkProxy, LogoFolder};
 use jukelight_adapter_bluos::{BluosProbe, MdnsDiscovery};
 use jukelight_adapter_fake::FakeDevice;
 use jukelight_adapter_http::{AdminApi, HttpConfig, admin_router, router_with_shutdown};
-use jukelight_adapter_music_assistant::{MusicAssistantProvider, UrlError};
+use jukelight_adapter_music_assistant::MusicAssistantProvider;
 use jukelight_application::{
     AdminService, Clock, DeviceMonitor, DisplayController, PlayerMonitor, SessionProvider,
     SystemClock,
@@ -27,8 +27,6 @@ pub use crate::supervisor::{Supervised, supervise};
 pub enum RunError {
     #[error(transparent)]
     Scenario(#[from] jukelight_adapter_fake::UnknownScenario),
-    #[error("MA_URL: {0}")]
-    MusicAssistantUrl(#[from] UrlError),
     #[error(transparent)]
     Settings(#[from] settings::SettingsError),
     #[error("cannot serve HTTP: {0}")]
@@ -61,7 +59,7 @@ pub async fn run(config: Config) -> Result<(), RunError> {
     }
     if let Some(config) = &config.music_assistant {
         tracing::info!("following Music Assistant sessions");
-        let provider = MusicAssistantProvider::new(config, Arc::clone(&clock))?;
+        let provider = MusicAssistantProvider::new(config, Arc::clone(&clock));
         tokio::spawn(provider.run());
         providers.push(Arc::new(provider));
     }

@@ -14,8 +14,10 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use jukelight_adapter_fake::SCENARIOS;
-use jukelight_adapter_music_assistant::{ClaimRule, MusicAssistantConfig, Token};
-use jukelight_domain::{DEFAULT_PLAYER_PORT, MAX_MINUTES, Settings, SettingsChange};
+use jukelight_adapter_music_assistant::{MusicAssistantConfig, Token};
+use jukelight_domain::{
+    DEFAULT_PLAYER_PORT, MAX_MINUTES, MusicAssistantAddress, Settings, SettingsChange,
+};
 
 const LOG_LEVELS: [&str; 5] = ["trace", "debug", "info", "warn", "error"];
 /// Where the container finds the user's logos (`./brand-assets`, mounted).
@@ -249,8 +251,8 @@ fn music_assistant(
             missing: "MA_URL",
         }),
         (Some(url), Some(token)) => {
-            let url = url.trim().to_owned();
-            ClaimRule::new(&url).map_err(|error| invalid("MA_URL", &url, error.to_string()))?;
+            let url = MusicAssistantAddress::new(&url)
+                .map_err(|refused| invalid("MA_URL", url.trim(), refused.to_string()))?;
             Ok(Some(MusicAssistantConfig {
                 url,
                 token: Token::new(token.trim()),

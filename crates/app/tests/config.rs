@@ -217,7 +217,7 @@ mod music_assistant {
             "token in Debug output"
         );
         let music_assistant = config.music_assistant.expect("Music Assistant configured");
-        assert_eq!(music_assistant.url, "http://192.168.1.50:8095");
+        assert_eq!(music_assistant.url.as_str(), "http://192.168.1.50:8095");
     }
 
     #[test]

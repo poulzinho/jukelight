@@ -341,6 +341,8 @@ async fn change_settings(
         input_limit_minutes: change.input_limit_minutes,
         speaker_names: change.speaker_names,
         output_speaker: change.output_speaker,
+        // Music Assistant changes only with its token, through its own routes.
+        music_assistant: None,
     };
     let settings = Arc::clone(&api.settings);
     match blocking(move || settings.change(change)).await {
@@ -509,6 +511,7 @@ fn refused_fields(fields: &[RefusedField]) -> Response {
                 SettingField::InputLimit => "inputLimitMinutes",
                 SettingField::SpeakerNames => "speakerNames",
                 SettingField::OutputSpeaker => "outputSpeaker",
+                SettingField::MusicAssistantAddress => "address",
             },
             message: refused.reason.clone(),
         })
