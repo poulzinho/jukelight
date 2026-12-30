@@ -16,7 +16,7 @@ pub use admin::{
 };
 pub use arbiter::arbitrate;
 pub use display::{DisplayController, DisplayHandle};
-pub use monitor::{DeviceSlot, PlayerHandle, PlayerMonitor};
+pub use monitor::{DeviceSlot, PlayerHandle, PlayerMonitor, ProviderSlot};
 pub use music_assistant::{ConnectionStatus, MusicAssistantConnection, TokenState};
 pub use names::SpeakerNames;
 pub use ports::{
