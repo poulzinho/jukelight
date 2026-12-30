@@ -995,6 +995,7 @@ dependencies = [
  "jukelight-adapter-sqlite",
  "jukelight-application",
  "jukelight-domain",
+ "rusqlite",
  "serde_json",
  "tempfile",
  "thiserror",

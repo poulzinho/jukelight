@@ -14,10 +14,10 @@ use jukelight_adapter_artwork::{ArtworkProxy, LogoFolder};
 use jukelight_adapter_bluos::{BluosProbe, MdnsDiscovery};
 use jukelight_adapter_fake::FakeDevice;
 use jukelight_adapter_http::{AdminApi, HttpConfig, admin_router, router_with_shutdown};
-use jukelight_adapter_music_assistant::MusicAssistantProvider;
+use jukelight_adapter_music_assistant::{MusicAssistantConfig, MusicAssistantProvider, Token};
 use jukelight_application::{
-    AdminService, Clock, DeviceMonitor, DisplayController, PlayerMonitor, SessionProvider,
-    SystemClock,
+    AdminService, Clock, DeviceMonitor, DisplayController, PlayerMonitor, SecretName, SecretStore,
+    SecretValue, SessionProvider, SystemClock,
 };
 
 pub use crate::admin::{admin_addresses, local_admin_addresses, reset_admin};
@@ -58,9 +58,15 @@ pub async fn run(config: Config) -> Result<(), RunError> {
     {
         providers.push(provider);
     }
-    if let Some(config) = &config.music_assistant {
+    if let Some(address) = settings.service.current().music_assistant().cloned()
+        && let Ok(SecretValue::Set(token)) = settings.secrets.get(SecretName::MusicAssistantToken)
+    {
         tracing::info!("following Music Assistant sessions");
-        let provider = MusicAssistantProvider::new(config, Arc::clone(&clock));
+        let config = MusicAssistantConfig {
+            url: address,
+            token: Token::new(token.expose()),
+        };
+        let provider = MusicAssistantProvider::new(&config, Arc::clone(&clock));
         tokio::spawn(provider.run());
         providers.push(Arc::new(provider));
     }

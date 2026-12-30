@@ -199,6 +199,9 @@ mod seed {
     }
 }
 
+// Spec: configuration, "Import from the environment once": `MA_URL` and
+// `MA_TOKEN` are read for the import, both or neither, and never stop the
+// start.
 mod music_assistant {
     use super::*;
 
@@ -216,44 +219,45 @@ mod music_assistant {
             !format!("{config:?}").contains(TOKEN),
             "token in Debug output"
         );
-        let music_assistant = config.music_assistant.expect("Music Assistant configured");
-        assert_eq!(music_assistant.url.as_str(), "http://192.168.1.50:8095");
+        let (address, token) = config
+            .seed
+            .music_assistant
+            .expect("Music Assistant to import");
+        assert_eq!(address.as_str(), "http://192.168.1.50:8095");
+        assert_eq!(token.expose(), TOKEN);
+        assert_eq!(config.seed.music_assistant_warning, None);
     }
 
     #[test]
-    fn neither_set_means_no_provider() {
+    fn neither_set_imports_nothing() {
         let config = parse(&[("BLUOS_HOST", "192.168.1.40")]).unwrap();
-        assert_eq!(config.music_assistant, None);
+        assert_eq!(config.seed.music_assistant, None);
+        assert_eq!(config.seed.music_assistant_warning, None);
     }
 
     #[test]
-    fn url_without_token() {
-        let error = parse(&[
-            ("BLUOS_HOST", "192.168.1.40"),
-            ("MA_URL", "http://192.168.1.50:8095"),
-        ])
-        .unwrap_err();
-        assert!(error.contains("MA_TOKEN"), "{error}");
-    }
-
-    #[test]
-    fn token_without_url() {
-        let error = parse(&[("BLUOS_HOST", "192.168.1.40"), ("MA_TOKEN", TOKEN)]).unwrap_err();
-        assert!(error.contains("MA_URL"), "{error}");
-        assert!(!error.contains(TOKEN), "token in the message: {error}");
-    }
-
-    #[test]
-    fn url_must_be_http() {
-        for url in ["ftp://192.168.1.50", "192.168.1.50:8095"] {
-            let error = parse(&[
-                ("BLUOS_HOST", "192.168.1.40"),
-                ("MA_URL", url),
-                ("MA_TOKEN", TOKEN),
-            ])
-            .unwrap_err();
-            assert!(error.contains("MA_URL"), "{error}");
-            assert!(!error.contains(TOKEN), "token in the message: {error}");
+    fn half_or_invalid_imports_nothing_and_warns_by_name() {
+        for pairs in [
+            vec![("MA_URL", "http://192.168.1.50:8095")],
+            vec![("MA_TOKEN", TOKEN)],
+            vec![("MA_URL", "ftp://192.168.1.50"), ("MA_TOKEN", TOKEN)],
+            vec![("MA_URL", "192.168.1.50:8095"), ("MA_TOKEN", TOKEN)],
+        ] {
+            let config = parse(&pairs).unwrap();
+            assert_eq!(config.seed.music_assistant, None, "{pairs:?}");
+            let warning = config
+                .seed
+                .music_assistant_warning
+                .unwrap_or_else(|| panic!("no warning for {pairs:?}"));
+            assert!(
+                warning.contains("MA_URL") && warning.contains("MA_TOKEN"),
+                "{warning}"
+            );
+            assert!(!warning.contains(TOKEN), "token in the warning: {warning}");
+            assert!(
+                !warning.contains("192.168.1.50"),
+                "address in the warning: {warning}"
+            );
         }
     }
 }

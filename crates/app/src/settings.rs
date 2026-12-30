@@ -4,9 +4,12 @@
 use std::sync::Arc;
 
 use jukelight_adapter_sqlite::{Database, EncryptedSecrets, OpenError};
-use jukelight_application::{SettingsService, StorageError};
+use jukelight_application::{
+    ChangeError, SecretName, SecretStore, SettingsRepository, SettingsService, StorageError,
+};
+use jukelight_domain::{MusicAssistantAddress, SettingsChange};
 
-use crate::config::{Config, SEED_VARIABLES};
+use crate::config::{Config, MUSIC_ASSISTANT_VARIABLES, SEED_VARIABLES};
 use crate::secret_key::{self, KeyError};
 
 /// The settings service, the database behind it, and what to log about
@@ -44,8 +47,44 @@ pub fn open(config: &Config) -> Result<Opened, SettingsError> {
     let (key, key_warning) = secret_key::load(&config.data_dir, config.secret_key.as_ref())?;
     let secrets = Arc::new(EncryptedSecrets::new(Arc::clone(&database), &key));
     drop(key);
-    let seed = config.seed.settings.clone();
+
+    // MA_URL and MA_TOKEN are imported on the first start, and once more
+    // into settings stored by a version without them. The token goes first:
+    // an address without a token counts as not connected, and a crash in
+    // between imports again on the next start.
+    let fresh = database.load()?.is_none();
+    let upgrading = !fresh && database.stored_before_music_assistant()?;
+    let import = (fresh || upgrading)
+        .then(|| config.seed.music_assistant.clone())
+        .flatten();
+    if let Some((_, token)) = &import {
+        secrets.put(SecretName::MusicAssistantToken, token)?;
+    }
+    let address_change = |address: Option<&MusicAssistantAddress>| SettingsChange {
+        music_assistant: Some(address.map(|address| address.as_str().to_owned())),
+        ..SettingsChange::default()
+    };
+    let seed = match &import {
+        Some((address, _)) if fresh => config
+            .seed
+            .settings
+            .change(address_change(Some(address)))
+            .map_err(|refused| StorageError(refused.to_string()))?,
+        _ => config.seed.settings.clone(),
+    };
     let opened = SettingsService::open(Arc::clone(&database) as _, || seed)?;
+    if upgrading {
+        // Saved even without an import: the settings are current from now on.
+        let change = import
+            .as_ref()
+            .map_or_else(SettingsChange::default, |(address, _)| {
+                address_change(Some(address))
+            });
+        opened.service.change(change).map_err(|error| match error {
+            ChangeError::Storage(error) => error,
+            ChangeError::Refused(refused) => StorageError(refused.to_string()),
+        })?;
+    }
 
     let mut messages = if opened.seeded {
         let mut messages = vec![Message::Info(
@@ -57,22 +96,47 @@ pub fn open(config: &Config) -> Result<Opened, SettingsError> {
             .into(),
         )];
         messages.extend(config.seed.warnings.iter().cloned().map(Message::Warn));
+        messages.extend(
+            config
+                .seed
+                .music_assistant_warning
+                .clone()
+                .map(Message::Warn),
+        );
         messages
     } else {
-        config
-            .seed
-            .set
-            .iter()
-            .map(|key| {
-                let setting = SEED_VARIABLES
-                    .iter()
-                    .find(|(variable, _)| variable == key)
-                    .map_or("it", |(_, setting)| *setting);
-                Message::Warn(format!(
-                    "{key} is set but ignored; change {setting} in the admin app"
-                ))
-            })
-            .collect()
+        let mut messages = Vec::new();
+        if upgrading {
+            if import.is_some() {
+                messages.push(Message::Info(
+                    "imported MA_URL and MA_TOKEN from the environment; change Music Assistant in the admin app from now on".into(),
+                ));
+            }
+            messages.extend(
+                config
+                    .seed
+                    .music_assistant_warning
+                    .clone()
+                    .map(Message::Warn),
+            );
+        }
+        messages.extend(
+            config
+                .seed
+                .set
+                .iter()
+                .filter(|key| !(upgrading && MUSIC_ASSISTANT_VARIABLES.contains(key)))
+                .map(|key| {
+                    let setting = SEED_VARIABLES
+                        .iter()
+                        .find(|(variable, _)| variable == key)
+                        .map_or("it", |(_, setting)| *setting);
+                    Message::Warn(format!(
+                        "{key} is set but ignored; change {setting} in the admin app"
+                    ))
+                }),
+        );
+        messages
     };
     messages.extend(key_warning);
     Ok(Opened {
