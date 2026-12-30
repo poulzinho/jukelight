@@ -175,3 +175,65 @@ async fn a_removed_provider_leaves_the_plain_stream() {
     .await;
     assert_ne!(snapshot.session.label, "Music Assistant");
 }
+
+/// A provider whose content changes right after the monitor first reads
+/// it: the change falls between the rebuild and anything that listens
+/// later.
+struct ChangesWhenFirstRead {
+    content: std::sync::Mutex<Content>,
+    read: std::sync::atomic::AtomicBool,
+    updates: watch::Sender<()>,
+}
+
+impl SessionProvider for ChangesWhenFirstRead {
+    fn label(&self) -> &'static str {
+        "Music Assistant"
+    }
+
+    fn claims(&self, device: &DeviceSnapshot) -> bool {
+        matches!(device.origin, Origin::Stream { .. })
+    }
+
+    fn content(&self) -> Option<Content> {
+        let mut content = self.content.lock().unwrap();
+        let now = content.clone();
+        if !self.read.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            *content = self::content("Song B");
+            self.updates.send_replace(());
+        }
+        Some(now)
+    }
+
+    fn follow(&self, _device: &DeviceSnapshot) {}
+
+    fn updates(&self) -> futures::stream::BoxStream<'static, ()> {
+        jukelight_application::testing::ticks(&self.updates)
+    }
+}
+
+/// Found in review (#70): the monitor listens to a new provider before it
+/// rebuilds, so a change right after the rebuild still shows.
+#[tokio::test]
+async fn content_changed_while_the_slot_changes_still_shows() {
+    let mut running = start(None);
+    running.reports.send(stream_device()).unwrap();
+    published_until(&mut running.published, "the plain stream", |s| {
+        s.player_name == "Example Player"
+    })
+    .await;
+
+    running
+        .slot
+        .send_replace(Some(Arc::new(ChangesWhenFirstRead {
+            content: std::sync::Mutex::new(content("Song A")),
+            read: std::sync::atomic::AtomicBool::new(false),
+            updates: watch::channel(()).0,
+        }) as Arc<dyn SessionProvider>));
+
+    published_until(
+        &mut running.published,
+        "the content after the change",
+        |s| title(s) == Some("Song B"),
+    )
+    .await;
+}

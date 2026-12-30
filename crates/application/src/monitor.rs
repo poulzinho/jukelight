@@ -105,10 +105,14 @@ impl PlayerMonitor {
         providers
     }
 
-    /// Puts `next` in the slot, tells it about the device at once, and
-    /// rebuilds without the provider it replaces.
-    fn replace_provider(&self, next: ProviderSlot) {
-        if let Some(provider) = &next
+    /// Puts `next` in the slot and returns the updates of every provider
+    /// now, then tells the new provider about the device and rebuilds
+    /// without the provider it replaces. Listening comes first, so a change
+    /// right after the rebuild still wakes the monitor.
+    fn replace_provider(&self, next: &ProviderSlot) -> stream::SelectAll<BoxStream<'static, ()>> {
+        (*self.slot.lock().unwrap_or_else(PoisonError::into_inner)).clone_from(next);
+        let updates = self.updates();
+        if let Some(provider) = next
             && let Some(device) = self
                 .last_device
                 .lock()
@@ -117,8 +121,8 @@ impl PlayerMonitor {
         {
             provider.follow(device);
         }
-        *self.slot.lock().unwrap_or_else(PoisonError::into_inner) = next;
         self.refresh();
+        updates
     }
 
     fn updates(&self) -> stream::SelectAll<BoxStream<'static, ()>> {
@@ -295,8 +299,7 @@ impl PlayerMonitor {
                 } => match (changed, slots.as_mut()) {
                     (Ok(()), Some(slots)) => {
                         let next = slots.borrow_and_update().clone();
-                        self.replace_provider(next);
-                        updates = self.updates();
+                        updates = self.replace_provider(&next);
                     }
                     // The slot's sender is gone: keep the provider there is.
                     _ => slots = None,
