@@ -25,10 +25,11 @@ stream.
 Given a Music Assistant address, a username and a password, Jukelight
 SHALL log in with `POST /auth/login` (built-in login), then create a
 long-lived token named "Jukelight" with the command `auth/token/create`,
-using the session from the login. It SHALL keep only the long-lived
-token: the password and the login's session token SHALL NOT be stored or
-logged. A refused login SHALL be reported as wrong credentials, and a
-refused token creation as not allowed, without the values sent.
+using the session from the login. Jukelight SHALL keep only the
+long-lived token. It SHALL NOT store or log the password or the login's
+session token. Jukelight SHALL report a refused login as wrong
+credentials, and a refused token creation as not allowed, without the
+values sent.
 
 #### Scenario: Login works
 - **WHEN** Music Assistant at http://192.168.1.50:8095 accepts the username "jukelight" and its password

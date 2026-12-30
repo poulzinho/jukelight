@@ -35,9 +35,9 @@ import `BLUOS_HOST`, `BLUOS_PORT`, `DISPLAY_GRACE_MINUTES`,
 and `MA_TOKEN` from the environment, then store them, the token
 encrypted. When the data folder holds settings stored by a version without
 a stored Music Assistant connection, Jukelight SHALL import only `MA_URL`
-and `MA_TOKEN`, once. `MA_URL` and `MA_TOKEN` SHALL be imported only
-together: when one of them is missing or invalid, neither is imported and
-a warning names both. After the import Jukelight SHALL ignore all these
+and `MA_TOKEN`, once. Jukelight SHALL import `MA_URL` and `MA_TOKEN`
+only together: when one of them is missing or invalid, it imports neither
+and logs a warning that names both. After the import Jukelight SHALL ignore all these
 variables and log once per start, by variable name only, that each one
 still set is ignored. An invalid value in the environment SHALL be skipped
 with a warning naming the variable, and its default stored instead.

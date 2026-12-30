@@ -54,10 +54,11 @@ See proposal.md for why. The current state this design builds on:
   - Encrypting in `application`. Rejected: that pulls a crypto crate into the application layer, and the dependency rule keeps IO and libraries in adapters.
   - `ring` or `aws-lc-rs`. They're already in the lock file through rustls, but `aes-gcm` is the RustCrypto crate named in DEV-67, pure Rust, MIT/Apache-2.0, and easy to review.
 
-### 3. Key loading in `app`, before the database opens
+### 3. Key loading in `app`, right after the data folder check
 
 - **Order:** `JUKELIGHT_SECRET_KEY` (standard base64 of 32 bytes; anything else stops start, naming the variable) first. Otherwise `DATA_DIR/secret.key` holding 32 raw bytes.
-- **A missing key file** is created with `OpenOptions::create_new(true).mode(0o600)`, so two starts can't race. A key file of the wrong length, or one that can't be read, stops start, naming the file.
+- **When:** `Database::open` checks the data folder and runs the migrations, then the key loads, before anything reads or writes a secret. Loading the key first would report a missing data folder as a key file problem, and the spec ("Unusable data folder") wants it named as `DATA_DIR`. The migrations touch no secret, so nothing is lost by the order (found in review, #70).
+- **A missing key file** is written to a temporary owner-only file (mode 0600), synced, then published with a hard link, which never replaces an existing key. So `secret.key` either holds a whole key or doesn't exist, and two starts can't race (found in review, #70: writing the final file directly could leave it empty). A key file of the wrong length, or one that can't be read, stops start, naming the file.
 - **Wrong permissions** on an existing key file (anything readable by group or others) log a warning and don't stop start, because a volume restored from a backup may lose the mode.
 - **Alternatives:** deriving the key from the admin password. Rejected: Jukelight must read the token at start, before anyone logs in.
 
@@ -67,19 +68,20 @@ See proposal.md for why. The current state this design builds on:
 - **SQLite:** `DOCUMENT_VERSION` becomes 2 with a `musicAssistant` field. A version 1 document still loads (as "no Music Assistant connection"), and its version is the trigger for the one-time import (decision 5). Saving always writes version 2.
 - **Settings API:** the address isn't part of `SettingsDto` or `SettingsChangeDto`. It changes only through the Music Assistant routes (decision 7), because an address without a tested token makes no sense.
 - **Alternatives:** keeping the address in the secrets table. Rejected: it isn't secret, and the claim rule needs it next to the other settings.
+- **Names (an exception to the vendor-terms rule):** `domain` gains `MusicAssistantAddress`, `Settings::music_assistant` and `SettingField::MusicAssistantAddress`. `application` gains `SecretName::MusicAssistantToken`, `MusicAssistantConnection` and `stored_before_music_assistant`. These name Music Assistant as a product the admin connects, not its API's field names, which still stop at the adapter. A neutral name such as "session source address" was considered and rejected: there is exactly one such connection, the admin app and the specs call it Music Assistant, and a neutral name would hide what the setting is. `.coderabbit.yaml` records the exception for both crates (found in review, #70).
 
 ### 5. The one-time import keys off the document version
 
 - **Empty data folder:** the seed includes `MA_URL` and `MA_TOKEN` (both valid, or neither, with one warning naming both). The settings and the token are stored together at the first save.
-- **A version 1 document:** `SettingsService::new` imports only the Music Assistant pair, stores the token, and saves the document as version 2. From then on, `MA_URL` and `MA_TOKEN` join `SEED_VARIABLES` for the "set but ignored" log.
+- **A version 1 document:** only the Music Assistant pair is imported: the token is stored, then the document is saved as version 2. This happens in `app::settings::open`, where the database and the secrets meet, not in `SettingsService`. From then on, `MA_URL` and `MA_TOKEN` join `SEED_VARIABLES` for the "set but ignored" log.
 - **Order of writes:** the token is stored before the document that names the address. A crash in between leaves a token without an address, which counts as not connected, and the next start imports again (still version 1).
 - **Alternatives:** a separate "imported" marker row. Rejected: the version bump already says exactly that.
 
 ### 6. A provider slot in the supervisor
 
-- **The monitor:** `PlayerMonitor` takes `watch::Receiver<ProviderSlot>` instead of a fixed `Vec`, where `ProviderSlot` holds the current providers.
-- **The supervisor** watches the settings and the token. When the address or the token changes, it builds a new `MusicAssistantProvider` (or none) and calls `send_replace`. Dropping the old `Arc` ends its polling loop, because `run()` already stops when its `Weak` can't upgrade.
-- **Token changes:** the connection service sends on a `watch` channel after storing the token, so the supervisor doesn't need to poll the secrets table.
+- **The monitor:** `PlayerMonitor::with_provider_slot` follows a `watch::Receiver<ProviderSlot>` beside its fixed providers (the fake player's). `ProviderSlot` is the one replaceable provider, or none. On a change the monitor listens to the new provider's updates first, then tells it about the device, then rebuilds, so a change right after the rebuild isn't missed (found in review, #70).
+- **One value for the connection:** `MusicAssistantConnection` announces `Option<Connection>` (the address and its readable token) on one `watch` channel, only after both are stored. The supervisor follows that channel alone, so it never pairs a new address with the old token (found in review, #70).
+- **The supervisor** builds a new `MusicAssistantProvider` (or none) whenever the announced connection changes. It keeps the polling task's abort handle and aborts the old task first, so a poll waiting for an answer stops at once instead of going on to its next request (found in review, #70). It logs "the Music Assistant token changed" when the announced token differs, whichever change woke it.
 - **Alternatives:** a `SwitchingProvider` that implements `SessionProvider` and delegates to an inner provider behind a lock. Rejected: it hides the swap from the monitor, and the monitor then can't drop the old session's content at once. The watch channel matches `DeviceSlot`, which the reviews of DEV-6 already checked.
 
 ### 7. Login, test and discovery behind three ports; the admin routes
@@ -92,11 +94,11 @@ See proposal.md for why. The current state this design builds on:
   - Recognising a server uses `GET {url}/info`, which Music Assistant answers without a token with its `server_version`. It's checked against a recorded response before relying on it.
   - The token check runs the `providers` command.
 - **Discovery** reuses `mdns-sd` with `_mass._tcp.local.`. The shared browse loop moves into a small helper both adapters call, and the announcement filter stays pure and tested on recorded announcements.
-- **`application::MusicAssistantConnection`** (a service) ties them together:
-  - `connect(address, Credentials::Login{..} | Credentials::Token(..))` gets or creates a token, tests it, then stores the token and the address, and announces the change.
-  - `disconnect()` removes both.
+- **`application::MusicAssistantConnection`** (a service, its storage part built in layer 1) ties them together:
+  - `store(address, token)` and `remove()` write the settings document and the token in one SQLite transaction, through the `SettingsWithSecret` port, under the settings service's lock. A failed write keeps the previous connection, stored and announced (found in review, #70).
+  - Layer 2 adds `connect(address, Credentials::Login{..} | Credentials::Token(..))`, which gets or creates a token, tests it, then calls `store`.
   - `status()` returns `{ address, token: Set | NotSet | Unreadable }`.
-  - Connections are serialised by a lock, so two connects can't interleave.
+  - Writes are serialised by a lock, so two connects can't interleave.
 - **Routes in `adapter-http/src/admin.rs`**, with the same session and JSON checks as the rest:
 
 | Method | Path | Body | Answer |
@@ -119,6 +121,7 @@ See proposal.md for why. The current state this design builds on:
 - **The wizard** shows it after the player step, marked as optional, with "Skip". The step counter becomes "Step N of 3".
 - **The settings page** adds a Music Assistant section with the address, "Token set" (or "Token can't be read"), "Connect again" and "Disconnect".
 - **Texts** go through `t()` in `messages/en.ts`. The pseudo-locale test covers the new view.
+- **Alternatives:** a separate view for the wizard and for the settings page, as `ChoosePlayer` and the settings page's player section once were. Rejected: the two would need the same server list, address check, login and token form, error texts and stale-answer handling, and they would drift apart. `PlayerPicker` already showed that one view, given what to do after success, serves both places (found in review, #70).
 
 ### Tests per layer
 
@@ -140,7 +143,7 @@ See proposal.md for why. The current state this design builds on:
 
 ## Risks / Trade-offs
 
-- **[Risk] The default key file sits in the same volume as the database**, so a copy of the whole volume reveals the token. → The spec only promises "the database alone". The docs say to set `JUKELIGHT_SECRET_KEY` (for example from a Docker secret) to keep them apart, and which files may be shared in a bug report (`jukelight.db` yes, `secret.key` never).
+- **[Risk] The default key file sits in the same volume as the database**, so a copy of the whole volume reveals the token. → The spec only promises "the database alone". The docs say to set `JUKELIGHT_SECRET_KEY` (for example from a Docker secret) to keep them apart, and that neither `jukelight.db` (it holds the admin's password hash, the player's address and your speaker names) nor `secret.key` may be shared in a bug report; logs may, as they name no value (found in review, #70).
 - **[Risk] Losing the key makes the token unreadable.** → Jukelight keeps running, logs it, and the admin app asks to connect again (spec: "A secret that can't be read"). Nothing else depends on the key.
 - **[Risk] Connecting again leaves the old "Jukelight" tokens in Music Assistant.** → This is a non-goal for now. The docs say where to remove them. A later change can store the token's id and revoke the old one.
 - **[Risk] `/info` or the login format differs in other Music Assistant versions.** → Recorded responses from 2.10 pin the behaviour. A failure is reported as "not Music Assistant" or "wrong credentials", and pasting a token still works.

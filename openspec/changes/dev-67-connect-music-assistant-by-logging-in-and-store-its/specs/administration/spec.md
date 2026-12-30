@@ -3,8 +3,8 @@
 ### Requirement: Admin API
 The admin API under `/api/v1/admin/` SHALL answer only requests with a
 valid session, except for creating the admin, logging in and logging out
-(which clears the session cookie, valid or not). Requests
-that change something SHALL be refused unless they send JSON. It SHALL
+(which clears the session cookie, valid or not). The admin API SHALL
+refuse requests that change something unless they send JSON. It SHALL
 let the admin read the settings, change them (as one change, all or
 nothing), find players on the network, and test a player's address. For
 Music Assistant it SHALL let the admin read the connection (the address,
