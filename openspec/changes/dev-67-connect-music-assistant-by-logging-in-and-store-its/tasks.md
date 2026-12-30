@@ -20,7 +20,7 @@
 - [x] 1.19 CodeRabbit on #70: design.md didn't record the alternatives for decision 8, the exception for Music Assistant names in `domain` and `application`, or that the key loads after the data folder check (so a missing folder is still reported as `DATA_DIR`). Record all three, in design.md and in `.coderabbit.yaml` for the names, and correct task 1.5.
 - [x] 1.20 CodeRabbit on #70: design.md said `jukelight.db` may be shared in a bug report, but it holds the admin's password hash, addresses and speaker names. Say that neither `jukelight.db` nor `secret.key` may be shared.
 - [x] 1.21 CodeRabbit on #70: long task entries and passive sentences in the specs. Split the long tasks into short sentences, and name the actor in the admin API, logging in and import requirements.
-- [ ] 1.10 Verify the layer: `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `cargo deny check`, and the kiosk's and admin app's lint, typecheck and tests. Open the pull request and check that CI passes.
+- [x] 1.10 Verify the layer: `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `cargo deny check`, and the kiosk's and admin app's lint, typecheck and tests. Open the pull request and check that CI passes.
 
 ## 2. Logging in, finding servers and the admin API (stack layer 2, DEV-78: application, Music Assistant adapter, HTTP, app)
 
