@@ -1,0 +1,162 @@
+## Context
+
+See proposal.md for why. The current state this design builds on:
+
+- **Music Assistant is configured at start only.**
+  - `crates/app/src/config.rs` reads `MA_URL` and `MA_TOKEN` (both or neither).
+  - `crates/app/src/lib.rs` builds one `MusicAssistantProvider`, spawns its loop, and hands it to `PlayerMonitor::new(providers)` once.
+  - The supervisor (`crates/app/src/supervisor.rs`) already swaps the device through a `watch::Receiver<DeviceSlot>`, but it has nothing for providers.
+- **The provider polls Music Assistant's HTTP API.** It sends `POST {url}/api` with `{command, args}` and a bearer token. It has no websocket and no auth commands. A 401 counts the same as unreachable.
+- **Settings:**
+  - Settings are one JSON document in SQLite (`DOCUMENT_VERSION = 1`, `deny_unknown_fields`). Migrations are versioned by `user_version` (0001 settings, 0002 admin).
+  - The `.env` import runs only when no document exists. Every install that ran DEV-6 already has one, so the Music Assistant import needs another trigger.
+- **Admin API and app:**
+  - The API follows one pattern: session cookie, JSON only, `{reason, error}` problems, and per-field `{errors:[{field, message}]}`.
+  - The app's `PlayerPicker` (discovery list, typed address, test, stale answers dropped) is the pattern to follow.
+- **Discovery:** BluOS discovery wraps `mdns-sd` behind the `PlayerDiscovery` port, with the service type hard-coded to `_musc._tcp`.
+- **Music Assistant 2.10 behaviour** (tested 2026-12-26):
+  - `POST /auth/login` with `{"credentials": {"username", "password"}}` returns a session token.
+  - The command `auth/token/create` with `{"name"}` returns a long-lived token.
+  - A user with the role **user** can call every command the provider uses.
+
+## Goals / Non-Goals
+
+**Goals:**
+- Keep one shape for every outgoing secret, so the smart plug (DEV-69) can reuse it without a new migration.
+- Swap the Music Assistant provider exactly like the device: through the supervisor and a watch channel.
+- Keep crypto and HTTP out of `domain` and `application`.
+
+**Non-Goals:**
+- Key rotation. The key version is stored, and only version 1 exists.
+- A health or status view of the connection (DEV-68).
+- Hiding the key from someone who can read the whole data volume. The default key file sits next to the database. `JUKELIGHT_SECRET_KEY` is how to keep them apart, and the docs say so.
+
+## Decisions
+
+### 1. Secrets live in their own table, not in the settings document
+
+- **Migration `0003_secrets.sql`:** `secrets(name TEXT PRIMARY KEY, key_version INTEGER NOT NULL, nonce BLOB NOT NULL, ciphertext BLOB NOT NULL, updated_at INTEGER NOT NULL)`.
+- **Names are fixed strings** from a `SecretName` enum in `application`. Only `music-assistant/token` exists now.
+- **Associated data** is `b"jukelight-secret-v1\0" + name`, so a value copied to another row fails to decrypt (spec: "A value moved to another name").
+- **Alternatives:**
+  - An encrypted field inside the JSON document. Rejected: every settings save would re-encrypt it, and it would mix write-only values with values the API returns.
+  - A separate secrets file. Rejected: two stores to keep in step, and no transactions.
+
+### 2. Encryption in `adapter-sqlite`, behind an application port
+
+- **Port in `application/src/ports.rs`:**
+  - `trait SecretStore { fn get(&self, name) -> Result<SecretValue, SecretError>; fn put(&self, name, &Secret); fn remove(&self, name); }`
+  - `SecretValue` is `Set(Secret)`, `NotSet` or `Unreadable`.
+  - `Secret` wraps a `String`, debug-prints `[redacted]`, and is zeroed on drop (`zeroize`).
+- **`adapter-sqlite/src/secrets.rs`** implements it with `aes-gcm` (`Aes256Gcm`, a 96-bit nonce from `getrandom` for each `put`). It holds a `SecretKey { version: 1, bytes: [u8; 32] }`.
+- **The SQLite contract** gets a `secret_store_contract` in `application::testing::contract`, with an in-memory fake for application tests (same pattern as the settings and admin repositories).
+- **Alternatives:**
+  - Encrypting in `application`. Rejected: that pulls a crypto crate into the application layer, and the dependency rule keeps IO and libraries in adapters.
+  - `ring` or `aws-lc-rs`. They're already in the lock file through rustls, but `aes-gcm` is the RustCrypto crate named in DEV-67, pure Rust, MIT/Apache-2.0, and easy to review.
+
+### 3. Key loading in `app`, before the database opens
+
+- **Order:** `JUKELIGHT_SECRET_KEY` (standard base64 of 32 bytes; anything else stops start, naming the variable) first. Otherwise `DATA_DIR/secret.key` holding 32 raw bytes.
+- **A missing key file** is created with `OpenOptions::create_new(true).mode(0o600)`, so two starts can't race. A key file of the wrong length, or one that can't be read, stops start, naming the file.
+- **Wrong permissions** on an existing key file (anything readable by group or others) log a warning and don't stop start, because a volume restored from a backup may lose the mode.
+- **Alternatives:** deriving the key from the admin password. Rejected: Jukelight must read the token at start, before anyone logs in.
+
+### 4. The Music Assistant address joins the settings; document version 2
+
+- **Domain:** `Settings` gains `music_assistant: Option<MusicAssistantAddress>`. The address is a validated `http`/`https` URL with a host and no user info; the checks move from `ClaimRule::new` into `domain`, and the adapter keeps using them. `SettingsChange` gains `music_assistant: Option<Option<…>>`.
+- **SQLite:** `DOCUMENT_VERSION` becomes 2 with a `musicAssistant` field. A version 1 document still loads (as "no Music Assistant connection"), and its version is the trigger for the one-time import (decision 5). Saving always writes version 2.
+- **Settings API:** the address isn't part of `SettingsDto` or `SettingsChangeDto`. It changes only through the Music Assistant routes (decision 7), because an address without a tested token makes no sense.
+- **Alternatives:** keeping the address in the secrets table. Rejected: it isn't secret, and the claim rule needs it next to the other settings.
+
+### 5. The one-time import keys off the document version
+
+- **Empty data folder:** the seed includes `MA_URL` and `MA_TOKEN` (both valid, or neither, with one warning naming both). The settings and the token are stored together at the first save.
+- **A version 1 document:** `SettingsService::new` imports only the Music Assistant pair, stores the token, and saves the document as version 2. From then on, `MA_URL` and `MA_TOKEN` join `SEED_VARIABLES` for the "set but ignored" log.
+- **Order of writes:** the token is stored before the document that names the address. A crash in between leaves a token without an address, which counts as not connected, and the next start imports again (still version 1).
+- **Alternatives:** a separate "imported" marker row. Rejected: the version bump already says exactly that.
+
+### 6. A provider slot in the supervisor
+
+- **The monitor:** `PlayerMonitor` takes `watch::Receiver<ProviderSlot>` instead of a fixed `Vec`, where `ProviderSlot` holds the current providers.
+- **The supervisor** watches the settings and the token. When the address or the token changes, it builds a new `MusicAssistantProvider` (or none) and calls `send_replace`. Dropping the old `Arc` ends its polling loop, because `run()` already stops when its `Weak` can't upgrade.
+- **Token changes:** the connection service sends on a `watch` channel after storing the token, so the supervisor doesn't need to poll the secrets table.
+- **Alternatives:** a `SwitchingProvider` that implements `SessionProvider` and delegates to an inner provider behind a lock. Rejected: it hides the swap from the monitor, and the monitor then can't drop the old session's content at once. The watch channel matches `DeviceSlot`, which the reviews of DEV-6 already checked.
+
+### 7. Login, test and discovery behind three ports; the admin routes
+
+- **Application ports**, named for Music Assistant because the capability is about it:
+  - `MusicAssistantLogin::create_token(address, username, password) -> Result<Secret, LoginError>`, where `LoginError` is `WrongCredentials`, `NotAllowed`, `NoAnswer` or `NotMusicAssistant`.
+  - `MusicAssistantProbe::test(address, &Secret) -> Result<ServerInfo, TestError>`.
+  - `MusicAssistantDiscovery::discover(wait) -> Vec<FoundServer>`.
+- **`adapter-music-assistant`** implements them with the existing `reqwest` client (no redirects, 5 s timeout, the same as the BluOS probe since #65).
+  - Recognising a server uses `GET {url}/info`, which Music Assistant answers without a token with its `server_version`. It's checked against a recorded response before relying on it.
+  - The token check runs the `providers` command.
+- **Discovery** reuses `mdns-sd` with `_mass._tcp.local.`. The shared browse loop moves into a small helper both adapters call, and the announcement filter stays pure and tested on recorded announcements.
+- **`application::MusicAssistantConnection`** (a service) ties them together:
+  - `connect(address, Credentials::Login{..} | Credentials::Token(..))` gets or creates a token, tests it, then stores the token and the address, and announces the change.
+  - `disconnect()` removes both.
+  - `status()` returns `{ address, token: Set | NotSet | Unreadable }`.
+  - Connections are serialised by a lock, so two connects can't interleave.
+- **Routes in `adapter-http/src/admin.rs`**, with the same session and JSON checks as the rest:
+
+| Method | Path | Body | Answer |
+|---|---|---|---|
+| GET | `/api/v1/admin/music-assistant` | | `{address, token: "set"\|"not-set"\|"unreadable"}` |
+| GET | `/api/v1/admin/music-assistant/servers` | | `{servers:[{name, address}]}` |
+| POST | `/api/v1/admin/music-assistant` | `{address, username, password}` or `{address, token}` | the status above |
+| DELETE | `/api/v1/admin/music-assistant` | | the status above |
+
+  - A failed connect answers 422 `{reason: "no-answer"|"not-music-assistant"|"wrong-credentials"|"not-allowed"|"token-refused", error}`, or a field error for an invalid address.
+  - Request bodies are never logged. The password and the token are moved into `Secret` while the JSON is parsed.
+- **Alternatives:** a separate "test" route, as for players. Rejected: testing without storing would mean sending the password twice. Connect tests first and stores nothing on failure.
+
+### 8. Admin app: one `MusicAssistant` view for the wizard and the settings page
+
+- **`views/MusicAssistant.tsx`:** the server list (from `/servers`), a typed address, and a choice of "Log in" (username and password) or "Paste a token".
+  - It shows errors by `reason`.
+  - It empties the password and token fields after every attempt.
+  - It drops stale answers with the same counter as `PlayerPicker`.
+- **The wizard** shows it after the player step, marked as optional, with "Skip". The step counter becomes "Step N of 3".
+- **The settings page** adds a Music Assistant section with the address, "Token set" (or "Token can't be read"), "Connect again" and "Disconnect".
+- **Texts** go through `t()` in `messages/en.ts`. The pseudo-locale test covers the new view.
+
+### Tests per layer
+
+- **Domain unit:** the Music Assistant address (scheme, host, user info, trailing slash) and the settings change that sets or clears it.
+- **Application with fake ports:**
+  - `MusicAssistantConnection`: connect by login or by token, each failure reason, disconnect, unreadable token, a connect overtaken by a disconnect.
+  - `SettingsService`: the import from a version 1 document and from an empty folder.
+  - The supervisor's provider swap, with a fake provider that counts requests.
+- **Port contract suites:** `secret_store_contract` (put, get, replace, remove, unreadable under another name or key), run against the in-memory fake and SQLite.
+- **Adapter fixtures:**
+  - SQLite: version 1 to 2 documents, a database file that holds no plain token, a value moved between rows, another key.
+  - Music Assistant: recorded `/auth/login`, `auth/token/create`, `/info` and `providers` answers (200, 401, other server), mDNS announcements, and log capture for every failure path (no password or token).
+  - App: key loading (env, new file mode 0600, a damaged file, a bad variable), `MA_*` warnings.
+- **HTTP:** every route with and without a session, JSON only, the answer never containing the token, and the 422 reasons.
+- **Admin app:**
+  - Vitest and Testing Library: the view in the wizard and on the settings page, the skip, each error, password fields emptied, the pseudo-locale.
+  - Playwright: the wizard against the fake backend.
+  - The kiosk doesn't change, so there are no new kiosk screenshots.
+
+## Risks / Trade-offs
+
+- **[Risk] The default key file sits in the same volume as the database**, so a copy of the whole volume reveals the token. → The spec only promises "the database alone". The docs say to set `JUKELIGHT_SECRET_KEY` (for example from a Docker secret) to keep them apart, and which files may be shared in a bug report (`jukelight.db` yes, `secret.key` never).
+- **[Risk] Losing the key makes the token unreadable.** → Jukelight keeps running, logs it, and the admin app asks to connect again (spec: "A secret that can't be read"). Nothing else depends on the key.
+- **[Risk] Connecting again leaves the old "Jukelight" tokens in Music Assistant.** → This is a non-goal for now. The docs say where to remove them. A later change can store the token's id and revoke the old one.
+- **[Risk] `/info` or the login format differs in other Music Assistant versions.** → Recorded responses from 2.10 pin the behaviour. A failure is reported as "not Music Assistant" or "wrong credentials", and pasting a token still works.
+- **[Trade-off] The provider loop restarts on every connection change**, losing its poll state. → It re-reads everything on the next poll (2 s), which the live-change requirement allows.
+- **[Risk] Upgrade and downgrade:** an older Jukelight refuses a version 2 document ("unknown version"). → The README's upgrade note says that going back means restoring the volume from before the upgrade. Same as DEV-6.
+
+## Migration Plan
+
+1. **Deploy:** `docker compose up --build -d`.
+   - Migration 0003 creates `secrets`, and `secret.key` is created.
+   - The version 1 document is read, `MA_URL` and `MA_TOKEN` are imported, and the document is saved as version 2.
+   - The log names the import (without values). On the next start it lists `MA_URL` and `MA_TOKEN` as ignored.
+2. **Check:** the kiosk shows Music Assistant playback as before, and the admin app shows the address with "Token set".
+3. **Then** remove `MA_URL` and `MA_TOKEN` from `.env`.
+4. **Rollback:** restore the data volume from before the upgrade and check out the previous version. Without the backup, delete the volume and set Jukelight up again from `.env`, which still holds `MA_URL` and `MA_TOKEN` until step 3.
+
+## Open Questions
+
+- Does Music Assistant 2.10's `/info` answer without a token on every install, including behind its own login? We'll check with a recorded response from the reference host in layer 2. If it doesn't, the probe recognises Music Assistant by the 401 body of `/api` instead. The specs don't change either way.
