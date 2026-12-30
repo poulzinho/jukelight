@@ -15,6 +15,7 @@ use std::path::PathBuf;
 
 use jukelight_adapter_fake::SCENARIOS;
 use jukelight_adapter_music_assistant::{MusicAssistantConfig, Token};
+use jukelight_adapter_sqlite::SecretKey;
 use jukelight_domain::{
     DEFAULT_PLAYER_PORT, MAX_MINUTES, MusicAssistantAddress, Settings, SettingsChange,
 };
@@ -44,6 +45,8 @@ pub struct Config {
     pub log_level: String,
     /// The folder with the database (`DATA_DIR`).
     pub data_dir: PathBuf,
+    /// `JUKELIGHT_SECRET_KEY`; without it, the key file in the data folder.
+    pub secret_key: Option<SecretKey>,
     /// `None`: Music Assistant streams show as plain streams.
     pub music_assistant: Option<MusicAssistantConfig>,
     /// The folder with the user's brand logos; without it, no logos.
@@ -68,6 +71,12 @@ pub enum ConfigError {
     Incomplete {
         set: &'static str,
         missing: &'static str,
+    },
+    /// For values that must never be printed, such as a key.
+    #[error("{key} is invalid: {reason}")]
+    Unusable {
+        key: &'static str,
+        reason: &'static str,
     },
     #[error("{key}={value:?} is invalid: {reason}")]
     Invalid {
@@ -123,6 +132,9 @@ impl Config {
             http_port: port("HTTP_PORT", get("HTTP_PORT"), 8080)?,
             log_level,
             data_dir: PathBuf::from(get("DATA_DIR").unwrap_or_else(|| DEFAULT_DATA_DIR.into())),
+            secret_key: get("JUKELIGHT_SECRET_KEY")
+                .map(|value| secret_key(&value))
+                .transpose()?,
             music_assistant: music_assistant(get("MA_URL"), get("MA_TOKEN"))?,
             brand_assets: PathBuf::from(
                 get("BRAND_ASSETS_DIR").unwrap_or_else(|| DEFAULT_BRAND_ASSETS.into()),
@@ -259,6 +271,22 @@ fn music_assistant(
             }))
         }
     }
+}
+
+/// 32 bytes in standard base64. The error never holds the value.
+fn secret_key(value: &str) -> Result<SecretKey, ConfigError> {
+    use base64::Engine as _;
+    let unusable = || ConfigError::Unusable {
+        key: "JUKELIGHT_SECRET_KEY",
+        reason: "expected 32 bytes in base64 (for example from `openssl rand -base64 32`)",
+    };
+    let bytes = zeroize::Zeroizing::new(
+        base64::engine::general_purpose::STANDARD
+            .decode(value.trim())
+            .map_err(|_| unusable())?,
+    );
+    let bytes: [u8; 32] = bytes.as_slice().try_into().map_err(|_| unusable())?;
+    Ok(SecretKey::from_bytes(bytes))
 }
 
 fn port(key: &'static str, value: Option<String>, default: u16) -> Result<u16, ConfigError> {

@@ -2,6 +2,7 @@
 
 mod admin;
 pub mod config;
+mod secret_key;
 pub mod settings;
 mod supervisor;
 

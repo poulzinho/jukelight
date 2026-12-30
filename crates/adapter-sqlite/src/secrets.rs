@@ -21,7 +21,7 @@ const AAD_PREFIX: &[u8] = b"jukelight-secret-v1\0";
 
 /// The 256-bit key that encrypts the secrets. Never printed, and cleared
 /// from memory when dropped.
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct SecretKey(Zeroizing<[u8; 32]>);
 
 impl SecretKey {

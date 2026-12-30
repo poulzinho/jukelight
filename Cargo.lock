@@ -984,6 +984,7 @@ name = "jukelight"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "base64",
  "futures",
  "if-addrs",
  "jukelight-adapter-artwork",
@@ -1000,6 +1001,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "zeroize",
 ]
 
 [[package]]
