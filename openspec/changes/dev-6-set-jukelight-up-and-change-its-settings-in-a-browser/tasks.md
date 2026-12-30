@@ -51,7 +51,7 @@
 - [x] 2.20 Found in review (#65): since sessions are read through the admin, the reset test no longer shows that the session rows are deleted; check the table directly
 - [x] 2.21 Found in review (#65, follow-up to 2.9): a successful login that finishes while wrong guesses are still being checked wipes their advance counts, so they're never counted; count attempts being checked apart from finished failures, and let success clear only the finished ones
 - [x] 2.22 Found in review (#65, follow-up to 2.10): add a test where creating the admin overlaps a reset and a replacement admin
-- [ ] 2.7 Verify the layer (as 1.9); open the pull request and verify CI is green
+- [x] 2.7 Verify the layer (as 1.9); open the pull request and verify CI is green
 
 ## 3. The admin app (stack layer 3, DEV-73: web/admin, HTTP, CI, Docker)
 
