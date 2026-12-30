@@ -10,9 +10,9 @@ use std::sync::Arc;
 use jukelight_adapter_bluos::{BluosConfig, BluosMonitor};
 use jukelight_adapter_music_assistant::{MusicAssistantConfig, MusicAssistantProvider, Token};
 use jukelight_application::{
-    Clock, DeviceMonitor, DeviceSlot, ProviderSlot, Secret, SessionProvider, SpeakerNames,
+    Clock, Connection, DeviceMonitor, DeviceSlot, ProviderSlot, SessionProvider, SpeakerNames,
 };
-use jukelight_domain::{DisplayPolicy, MusicAssistantAddress, PlayerAddress, Settings};
+use jukelight_domain::{DisplayPolicy, PlayerAddress, Settings};
 use tokio::sync::watch;
 
 /// What the monitor and the display controller follow.
@@ -23,23 +23,20 @@ pub struct Supervised {
     pub policies: watch::Receiver<DisplayPolicy>,
 }
 
-/// Follows `settings` and the Music Assistant `token` until the settings'
-/// sender is dropped. With a `fake` device, that device is followed whatever
+/// Follows `settings` and the Music Assistant `connections` until the
+/// settings' sender is dropped. With a `fake` device, that device is followed whatever
 /// player is stored, and counts as a set player. Must be called inside a
 /// Tokio runtime.
 pub fn supervise(
     mut settings: watch::Receiver<Settings>,
-    mut token: watch::Receiver<Option<Secret>>,
+    mut connections: watch::Receiver<Option<Connection>>,
     fake: Option<Arc<dyn DeviceMonitor>>,
     clock: Arc<dyn Clock>,
 ) -> Supervised {
     let first = settings.borrow_and_update().clone();
     let mut address = first.player().cloned();
-    let mut connection = (
-        first.music_assistant().cloned(),
-        token.borrow_and_update().clone(),
-    );
-    let (providers, provider_slots) = watch::channel(provider_for(&connection, &clock));
+    let mut connection = connections.borrow_and_update().clone();
+    let (providers, provider_slots) = watch::channel(provider_for(connection.as_ref(), &clock));
     let (devices, device_slots) = watch::channel(match &fake {
         Some(fake) => Some(Arc::clone(fake)),
         None => device_for(address.as_ref(), &clock),
@@ -48,29 +45,26 @@ pub fn supervise(
     let (policies, policy_changes) = watch::channel(policy_of(&first, fake.is_some()));
 
     tokio::spawn(async move {
-        let mut token_open = true;
+        let mut connections_open = true;
         loop {
             tokio::select! {
                 changed = settings.changed() => if changed.is_err() {
                     return;
                 },
-                changed = token.changed(), if token_open => {
-                    if changed.is_ok() {
-                        tracing::info!("the Music Assistant token changed");
-                    } else {
-                        token_open = false;
-                    }
+                changed = connections.changed(), if connections_open => {
+                    connections_open = changed.is_ok();
                 },
             }
             let next = settings.borrow_and_update().clone();
-            let next_connection = (
-                next.music_assistant().cloned(),
-                token.borrow_and_update().clone(),
-            );
+            let next_connection = connections.borrow_and_update().clone();
             if next_connection != connection {
+                let token = |c: &Option<Connection>| c.as_ref().map(|c| c.token.clone());
+                if token(&next_connection) != token(&connection) {
+                    tracing::info!("the Music Assistant token changed");
+                }
                 connection = next_connection;
                 // Dropping the old provider ends its polling.
-                providers.send_replace(provider_for(&connection, &clock));
+                providers.send_replace(provider_for(connection.as_ref(), &clock));
             }
             if fake.is_none() && next.player() != address.as_ref() {
                 address = next.player().cloned();
@@ -107,18 +101,15 @@ fn device_for(address: Option<&PlayerAddress>, clock: &Arc<dyn Clock>) -> Device
 }
 
 /// A provider for a stored address with a readable token, else none.
-fn provider_for(
-    (address, token): &(Option<MusicAssistantAddress>, Option<Secret>),
-    clock: &Arc<dyn Clock>,
-) -> ProviderSlot {
-    let (Some(address), Some(token)) = (address, token) else {
+fn provider_for(connection: Option<&Connection>, clock: &Arc<dyn Clock>) -> ProviderSlot {
+    let Some(connection) = connection else {
         tracing::info!("not following Music Assistant");
         return None;
     };
     tracing::info!("following Music Assistant sessions");
     let config = MusicAssistantConfig {
-        url: address.clone(),
-        token: Token::new(token.expose()),
+        url: connection.address.clone(),
+        token: Token::new(connection.token.expose()),
     };
     let provider = MusicAssistantProvider::new(&config, Arc::clone(clock));
     tokio::spawn(provider.run());

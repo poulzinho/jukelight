@@ -5,7 +5,10 @@ use std::sync::Arc;
 
 use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::{Aes256Gcm, Nonce};
-use jukelight_application::{Secret, SecretName, SecretStore, SecretValue, StorageError};
+use jukelight_application::{
+    Secret, SecretName, SecretStore, SecretValue, SettingsWithSecret, StorageError,
+};
+use jukelight_domain::Settings;
 use rusqlite::{OptionalExtension, params};
 use zeroize::Zeroizing;
 
@@ -128,28 +131,52 @@ impl SecretStore for EncryptedSecrets {
     }
 
     fn put(&self, name: SecretName, secret: &Secret) -> Result<(), StorageError> {
-        let (nonce, ciphertext) = self.seal(name.key(), secret.expose())?;
-        self.database
-            .connection()
-            .execute(
-                "INSERT INTO secrets (name, key_version, nonce, ciphertext, updated_at) \
-                 VALUES (?1, ?2, ?3, ?4, unixepoch()) \
-                 ON CONFLICT (name) DO UPDATE SET key_version = excluded.key_version, \
-                 nonce = excluded.nonce, ciphertext = excluded.ciphertext, \
-                 updated_at = excluded.updated_at",
-                params![name.key(), KEY_VERSION, nonce.as_slice(), ciphertext],
-            )
-            .map_err(storage)?;
-        Ok(())
+        let sealed = self.seal(name.key(), secret.expose())?;
+        write_secret(&self.database.connection(), name, Some(&sealed))
     }
 
     fn remove(&self, name: SecretName) -> Result<(), StorageError> {
-        self.database
-            .connection()
-            .execute("DELETE FROM secrets WHERE name = ?1", [name.key()])
-            .map_err(storage)?;
-        Ok(())
+        write_secret(&self.database.connection(), name, None)
     }
+}
+
+impl SettingsWithSecret for EncryptedSecrets {
+    fn save_with_secret(
+        &self,
+        settings: &Settings,
+        name: SecretName,
+        secret: Option<&Secret>,
+    ) -> Result<(), StorageError> {
+        let sealed = secret
+            .map(|secret| self.seal(name.key(), secret.expose()))
+            .transpose()?;
+        let mut connection = self.database.connection();
+        let transaction = connection.transaction().map_err(storage)?;
+        crate::settings::write_settings(&transaction, settings)?;
+        write_secret(&transaction, name, sealed.as_ref())?;
+        transaction.commit().map_err(storage)
+    }
+}
+
+/// Stores a sealed value under `name`, or removes it.
+fn write_secret(
+    connection: &rusqlite::Connection,
+    name: SecretName,
+    sealed: Option<&([u8; NONCE_BYTES], Vec<u8>)>,
+) -> Result<(), StorageError> {
+    match sealed {
+        Some((nonce, ciphertext)) => connection.execute(
+            "INSERT INTO secrets (name, key_version, nonce, ciphertext, updated_at) \
+             VALUES (?1, ?2, ?3, ?4, unixepoch()) \
+             ON CONFLICT (name) DO UPDATE SET key_version = excluded.key_version, \
+             nonce = excluded.nonce, ciphertext = excluded.ciphertext, \
+             updated_at = excluded.updated_at",
+            params![name.key(), KEY_VERSION, nonce.as_slice(), ciphertext],
+        ),
+        None => connection.execute("DELETE FROM secrets WHERE name = ?1", [name.key()]),
+    }
+    .map_err(storage)?;
+    Ok(())
 }
 
 fn associated_data(key: &str) -> Vec<u8> {

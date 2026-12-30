@@ -68,11 +68,12 @@ pub async fn run(config: Config) -> Result<(), RunError> {
     ));
     let music_assistant = Arc::new(MusicAssistantConnection::new(
         Arc::clone(&settings_service),
-        settings.secrets as Arc<dyn SecretStore>,
+        Arc::clone(&settings.secrets) as Arc<dyn SecretStore>,
+        settings.secrets as _,
     )?);
     let supervised = supervise(
         settings_service.subscribe(),
-        music_assistant.subscribe_token(),
+        music_assistant.subscribe(),
         fake,
         Arc::clone(&clock),
     );

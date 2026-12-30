@@ -15,7 +15,9 @@ use axum::extract::State;
 use axum::http::HeaderMap;
 use axum::routing::post;
 use jukelight::supervise;
-use jukelight_application::testing::{InMemorySecrets, InMemorySettings};
+use jukelight_application::testing::{
+    InMemorySecrets, InMemorySettings, InMemorySettingsWithSecret,
+};
 use jukelight_application::{
     MusicAssistantConnection, ProviderSlot, Secret, SecretStore, SessionProvider, SettingsService,
     SystemClock,
@@ -91,19 +93,21 @@ struct World {
 }
 
 fn world() -> World {
-    let opened =
-        SettingsService::open(Arc::new(InMemorySettings::default()), Settings::default).unwrap();
+    let repository = Arc::new(InMemorySettings::default());
+    let opened = SettingsService::open(Arc::clone(&repository) as _, Settings::default).unwrap();
     let settings = Arc::new(opened.service);
+    let secrets = Arc::new(InMemorySecrets::default());
     let connection = Arc::new(
         MusicAssistantConnection::new(
             Arc::clone(&settings),
-            Arc::new(InMemorySecrets::default()) as Arc<dyn SecretStore>,
+            Arc::clone(&secrets) as Arc<dyn SecretStore>,
+            Arc::new(InMemorySettingsWithSecret::new(repository, secrets)),
         )
         .unwrap(),
     );
     let supervised = supervise(
         settings.subscribe(),
-        connection.subscribe_token(),
+        connection.subscribe(),
         None,
         Arc::new(SystemClock),
     );
@@ -176,6 +180,15 @@ async fn a_connection_replaced_sends_requests_only_to_the_new_one() {
     drop(old);
     until("the second server is asked", || second.count() > 0).await;
     assert_eq!(second.last_token().as_deref(), Some("example-token-b"));
+    assert!(
+        !second
+            .tokens
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|t| t == "example-token-a"),
+        "the new server never gets the old token"
+    );
     assert!(new.claims(&claimed_device()));
 
     until("the old provider is gone", || old_weak.upgrade().is_none()).await;

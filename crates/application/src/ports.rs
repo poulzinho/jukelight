@@ -214,6 +214,18 @@ pub trait SecretStore: Send + Sync + 'static {
     fn remove(&self, name: SecretName) -> Result<(), StorageError>;
 }
 
+/// Stores the settings and one secret together, all or nothing, so a
+/// connection's address and token never part.
+pub trait SettingsWithSecret: Send + Sync + 'static {
+    /// Saves `settings` and sets the secret (`None` removes it).
+    fn save_with_secret(
+        &self,
+        settings: &Settings,
+        name: SecretName,
+        secret: Option<&Secret>,
+    ) -> Result<(), StorageError>;
+}
+
 /// The one admin: the username and the password's hash, never the password.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AdminAccount {

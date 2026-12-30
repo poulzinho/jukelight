@@ -313,6 +313,7 @@ mod music_assistant_import {
         let connection = MusicAssistantConnection::new(
             Arc::new(opened.service),
             Arc::clone(&opened.secrets) as Arc<dyn SecretStore>,
+            Arc::clone(&opened.secrets) as _,
         )
         .unwrap();
         connection

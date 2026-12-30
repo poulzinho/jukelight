@@ -127,3 +127,48 @@ fn a_key_is_never_printed() {
     let key = SecretKey::from_bytes([7; 32]);
     assert_eq!(format!("{key:?}"), "SecretKey([redacted])");
 }
+
+/// Found in review (#70): the settings and the token are stored in one
+/// transaction.
+#[test]
+fn settings_and_a_secret_are_stored_together() {
+    use jukelight_application::{SettingsRepository, SettingsWithSecret};
+    use jukelight_domain::{Settings, SettingsChange};
+
+    let folder = tempfile::tempdir().unwrap();
+    let database = Arc::new(Database::open(folder.path()).unwrap());
+    let secrets = EncryptedSecrets::new(Arc::clone(&database), &SecretKey::from_bytes([7; 32]));
+    let settings = Settings::default()
+        .change(SettingsChange {
+            music_assistant: Some(Some("http://192.168.1.50:8095".into())),
+            ..SettingsChange::default()
+        })
+        .unwrap();
+
+    secrets
+        .save_with_secret(&settings, NAME, Some(&Secret::new(TOKEN)))
+        .unwrap();
+    assert_eq!(database.load().unwrap(), Some(settings.clone()));
+    assert_eq!(
+        secrets.get(NAME).unwrap(),
+        SecretValue::Set(Secret::new(TOKEN))
+    );
+
+    secrets
+        .save_with_secret(&Settings::default(), NAME, None)
+        .unwrap();
+    assert_eq!(database.load().unwrap(), Some(Settings::default()));
+    assert_eq!(secrets.get(NAME).unwrap(), SecretValue::NotSet);
+
+    // A failure part way rolls back both: no table for the secret.
+    rusqlite::Connection::open(folder.path().join(DATABASE_FILE))
+        .unwrap()
+        .execute("DROP TABLE secrets", [])
+        .unwrap();
+    assert!(
+        secrets
+            .save_with_secret(&settings, NAME, Some(&Secret::new(TOKEN)))
+            .is_err()
+    );
+    assert_eq!(database.load().unwrap(), Some(Settings::default()));
+}

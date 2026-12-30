@@ -3,8 +3,8 @@
 
 pub mod contract;
 
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use futures::stream::BoxStream;
 use futures::{StreamExt, stream};
@@ -15,7 +15,8 @@ use std::collections::HashMap;
 
 use crate::{
     AdminAccount, AdminRepository, AdminSession, Clock, DeviceMonitor, NewSession, Secret,
-    SecretName, SecretStore, SecretValue, SessionProvider, SettingsRepository, StorageError,
+    SecretName, SecretStore, SecretValue, SessionProvider, SettingsRepository, SettingsWithSecret,
+    StorageError,
 };
 
 /// A provider whose claim and content are set by the test. Setting the
@@ -254,6 +255,46 @@ impl SecretStore for InMemorySecrets {
     fn remove(&self, name: SecretName) -> Result<(), StorageError> {
         lock(&self.stored).remove(&name);
         Ok(())
+    }
+}
+
+/// Saves into an in-memory settings repository and secret store together;
+/// saves can be made to fail, leaving both as they were.
+pub struct InMemorySettingsWithSecret {
+    settings: Arc<InMemorySettings>,
+    secrets: Arc<InMemorySecrets>,
+    fail_saves: AtomicBool,
+}
+
+impl InMemorySettingsWithSecret {
+    pub fn new(settings: Arc<InMemorySettings>, secrets: Arc<InMemorySecrets>) -> Self {
+        Self {
+            settings,
+            secrets,
+            fail_saves: AtomicBool::new(false),
+        }
+    }
+
+    pub fn fail_saves(&self, fail: bool) {
+        self.fail_saves.store(fail, Ordering::Relaxed);
+    }
+}
+
+impl SettingsWithSecret for InMemorySettingsWithSecret {
+    fn save_with_secret(
+        &self,
+        settings: &Settings,
+        name: SecretName,
+        secret: Option<&Secret>,
+    ) -> Result<(), StorageError> {
+        if self.fail_saves.load(Ordering::Relaxed) {
+            return Err(StorageError("the disk is full".into()));
+        }
+        self.settings.save(settings)?;
+        match secret {
+            Some(secret) => self.secrets.put(name, secret),
+            None => self.secrets.remove(name),
+        }
     }
 }
 

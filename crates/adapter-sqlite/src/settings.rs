@@ -70,28 +70,7 @@ impl SettingsRepository for Database {
     }
 
     fn save(&self, settings: &Settings) -> Result<(), StorageError> {
-        let document = Document {
-            player: settings.player().map(|player| Player {
-                host: player.host().to_owned(),
-                port: player.port(),
-            }),
-            grace_minutes: settings.grace().as_secs() / 60,
-            input_limit_minutes: settings.input_limit().as_secs() / 60,
-            speaker_names: settings.speaker_names().clone(),
-            output_speaker: settings.output_speaker().map(str::to_owned),
-            music_assistant: settings
-                .music_assistant()
-                .map(|address| address.as_str().to_owned()),
-        };
-        let json = serde_json::to_string(&document).map_err(storage)?;
-        self.connection()
-            .execute(
-                "INSERT INTO settings (id, version, document) VALUES (1, ?1, ?2) \
-                 ON CONFLICT (id) DO UPDATE SET version = excluded.version, document = excluded.document",
-                params![DOCUMENT_VERSION, json],
-            )
-            .map_err(storage)?;
-        Ok(())
+        write_settings(&self.connection(), settings)
     }
 
     fn stored_before_music_assistant(&self) -> Result<bool, StorageError> {
@@ -104,4 +83,33 @@ impl SettingsRepository for Database {
             .map_err(storage)?;
         Ok(version == Some(BEFORE_MUSIC_ASSISTANT))
     }
+}
+
+/// Writes the settings document, on its own or inside a transaction.
+pub(crate) fn write_settings(
+    connection: &rusqlite::Connection,
+    settings: &Settings,
+) -> Result<(), StorageError> {
+    let document = Document {
+        player: settings.player().map(|player| Player {
+            host: player.host().to_owned(),
+            port: player.port(),
+        }),
+        grace_minutes: settings.grace().as_secs() / 60,
+        input_limit_minutes: settings.input_limit().as_secs() / 60,
+        speaker_names: settings.speaker_names().clone(),
+        output_speaker: settings.output_speaker().map(str::to_owned),
+        music_assistant: settings
+            .music_assistant()
+            .map(|address| address.as_str().to_owned()),
+    };
+    let json = serde_json::to_string(&document).map_err(storage)?;
+    connection
+            .execute(
+                "INSERT INTO settings (id, version, document) VALUES (1, ?1, ?2) \
+                 ON CONFLICT (id) DO UPDATE SET version = excluded.version, document = excluded.document",
+                params![DOCUMENT_VERSION, json],
+            )
+            .map_err(storage)?;
+    Ok(())
 }
