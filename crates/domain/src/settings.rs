@@ -256,13 +256,14 @@ impl MusicAssistantAddress {
         let (host, port) = split_port(authority).ok_or_else(refused)?;
         let host = if let Some(inner) = host.strip_prefix('[') {
             let inner = inner.strip_suffix(']').ok_or_else(refused)?;
-            inner.parse::<Ipv6Addr>().map_err(|_| refused())?;
-            inner.to_ascii_lowercase()
+            // Canonical, as in the stream URLs the host is compared with.
+            inner.parse::<Ipv6Addr>().map_err(|_| refused())?.to_string()
         } else if !host.is_empty()
             && host.len() <= MAX_HOST_CHARS
             && host
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+            && numeric_host_is_ipv4(host)
         {
             host.to_ascii_lowercase()
         } else {
@@ -290,6 +291,14 @@ impl MusicAssistantAddress {
     pub fn host(&self) -> &str {
         &self.host
     }
+}
+
+/// A host whose last label is all digits is meant as an IPv4 address, so
+/// it must be one (without leading zeros, which some parsers read as
+/// octal).
+fn numeric_host_is_ipv4(host: &str) -> bool {
+    let last = host.trim_end_matches('.').rsplit('.').next().unwrap_or("");
+    !last.chars().all(|c| c.is_ascii_digit()) || host.parse::<std::net::Ipv4Addr>().is_ok()
 }
 
 /// Splits `host[:port]` (the host may be a bracketed IPv6 address). `None`

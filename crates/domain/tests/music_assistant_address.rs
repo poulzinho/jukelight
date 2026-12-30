@@ -117,3 +117,26 @@ fn a_refused_address_changes_nothing() {
 fn no_connection_by_default() {
     assert_eq!(Settings::default().music_assistant(), None);
 }
+
+/// Found in review (#70): a numeric host must be an IPv4 address.
+#[test]
+fn an_invalid_numeric_host_is_refused() {
+    for text in [
+        "http://192.168.1.999:8095",
+        "http://192.168.001.050:8095",
+        "http://999:8095",
+        "http://example.1:8095",
+    ] {
+        assert_eq!(refused_reasons(text).len(), 1, "{text}");
+    }
+    assert!(MusicAssistantAddress::new("http://1example.local:8095").is_ok());
+}
+
+/// Found in review (#70): the stored IPv6 address is canonical, as the
+/// stream URLs it is compared with are.
+#[test]
+fn an_ipv6_address_is_stored_in_its_canonical_form() {
+    let address = MusicAssistantAddress::new("http://[FD00:0:0:0:0:0:0:50]:8095").unwrap();
+    assert_eq!(address.host(), "fd00::50");
+    assert_eq!(address.as_str(), "http://[fd00::50]:8095");
+}

@@ -93,3 +93,14 @@ fn ipv6_host_is_claimed() {
     ));
     assert!(rule.claims(&device));
 }
+
+/// Found in review (#70): an address typed in a non-canonical form still
+/// matches its own streams.
+#[test]
+fn a_non_canonical_ipv6_address_is_claimed() {
+    let rule = rule_for("http://[FD00:0:0:0:0:0:0:50]:8095");
+    let device = device(stream(
+        "http://[fd00::50]:8097/flow/session1/aabbccddeeff/1/aabbccddeeff.flac",
+    ));
+    assert!(rule.claims(&device));
+}
