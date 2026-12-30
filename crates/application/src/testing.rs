@@ -183,9 +183,20 @@ impl Clock for FixedClock {
 pub struct InMemorySettings {
     stored: Mutex<Option<Settings>>,
     fail_saves: AtomicBool,
+    before_music_assistant: AtomicBool,
 }
 
 impl InMemorySettings {
+    /// Settings as a version without the stored Music Assistant connection
+    /// left them: they load, and the next save marks them as current.
+    pub fn stored_by_an_older_version(settings: Settings) -> Self {
+        Self {
+            stored: Mutex::new(Some(settings)),
+            fail_saves: AtomicBool::new(false),
+            before_music_assistant: AtomicBool::new(true),
+        }
+    }
+
     /// Makes every save fail (or succeed again), as a full disk would.
     pub fn fail_saves(&self, fail: bool) {
         self.fail_saves.store(fail, Ordering::Relaxed);
@@ -202,7 +213,12 @@ impl SettingsRepository for InMemorySettings {
             return Err(StorageError("the disk is full".into()));
         }
         *lock(&self.stored) = Some(settings.clone());
+        self.before_music_assistant.store(false, Ordering::Relaxed);
         Ok(())
+    }
+
+    fn stored_before_music_assistant(&self) -> Result<bool, StorageError> {
+        Ok(self.before_music_assistant.load(Ordering::Relaxed))
     }
 }
 

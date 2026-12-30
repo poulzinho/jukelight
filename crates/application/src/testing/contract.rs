@@ -206,6 +206,12 @@ pub fn settings_repository_contract(repository: &dyn SettingsRepository) {
         })
         .expect("valid example settings");
     repository.save(&full).expect("save the settings");
+    assert!(
+        !repository
+            .stored_before_music_assistant()
+            .expect("read the stored version"),
+        "settings saved by this version need no Music Assistant import"
+    );
     assert_eq!(
         repository.load().expect("load the saved settings"),
         Some(full.clone()),

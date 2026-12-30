@@ -223,3 +223,60 @@ fn removing_the_admin_deletes_the_session_rows() {
         .unwrap();
     assert_eq!(rows, 0);
 }
+
+/// Spec: configuration, "Import from the environment once" ("An install
+/// with stored settings upgrades"): a version 1 document still loads, and
+/// says it comes from before the stored Music Assistant connection.
+#[test]
+fn a_version_1_document_loads_and_says_it_predates_music_assistant() {
+    let folder = tempfile::tempdir().unwrap();
+    drop(Database::open(folder.path()).unwrap());
+    let connection = rusqlite::Connection::open(folder.path().join(DATABASE_FILE)).unwrap();
+    connection
+        .execute(
+            "INSERT INTO settings (id, version, document) VALUES (1, 1, \
+             '{\"player\": {\"host\": \"192.168.1.40\", \"port\": 11000}, \"graceMinutes\": 5, \
+             \"inputLimitMinutes\": 90, \"speakerNames\": {}, \"outputSpeaker\": null}')",
+            [],
+        )
+        .unwrap();
+    drop(connection);
+
+    let database = Database::open(folder.path()).unwrap();
+    let loaded = database.load().unwrap().unwrap();
+    assert_eq!(loaded.grace().as_secs(), 5 * 60);
+    assert_eq!(loaded.music_assistant(), None);
+    assert!(database.stored_before_music_assistant().unwrap());
+
+    database.save(&loaded).unwrap();
+    assert!(!database.stored_before_music_assistant().unwrap());
+    let version: u32 = rusqlite::Connection::open(folder.path().join(DATABASE_FILE))
+        .unwrap()
+        .query_row("SELECT version FROM settings WHERE id = 1", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(version, 2);
+}
+
+#[test]
+fn an_empty_database_does_not_predate_music_assistant() {
+    let folder = tempfile::tempdir().unwrap();
+    let database = Database::open(folder.path()).unwrap();
+    assert!(!database.stored_before_music_assistant().unwrap());
+}
+
+#[test]
+fn an_unknown_version_is_still_refused() {
+    let folder = tempfile::tempdir().unwrap();
+    drop(Database::open(folder.path()).unwrap());
+    rusqlite::Connection::open(folder.path().join(DATABASE_FILE))
+        .unwrap()
+        .execute(
+            "INSERT INTO settings (id, version, document) VALUES (1, 3, '{}')",
+            [],
+        )
+        .unwrap();
+    let error = Database::open(folder.path()).unwrap().load().unwrap_err();
+    assert!(error.to_string().contains("version 3"), "{error}");
+}

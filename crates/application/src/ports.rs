@@ -141,6 +141,12 @@ pub trait SettingsRepository: Send + Sync + 'static {
 
     /// Replaces the stored settings, all at once.
     fn save(&self, settings: &Settings) -> Result<(), StorageError>;
+
+    /// Whether the stored settings were saved by a version without the
+    /// stored Music Assistant connection, so `MA_URL` and `MA_TOKEN` still
+    /// need their one-time import. False before the first save, and after
+    /// any save by this version.
+    fn stored_before_music_assistant(&self) -> Result<bool, StorageError>;
 }
 
 /// The one admin: the username and the password's hash, never the password.
