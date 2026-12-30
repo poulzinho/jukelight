@@ -14,10 +14,9 @@ use jukelight_adapter_artwork::{ArtworkProxy, LogoFolder};
 use jukelight_adapter_bluos::{BluosProbe, MdnsDiscovery};
 use jukelight_adapter_fake::FakeDevice;
 use jukelight_adapter_http::{AdminApi, HttpConfig, admin_router, router_with_shutdown};
-use jukelight_adapter_music_assistant::{MusicAssistantConfig, MusicAssistantProvider, Token};
 use jukelight_application::{
-    AdminService, Clock, DeviceMonitor, DisplayController, PlayerMonitor, SecretName, SecretStore,
-    SecretValue, SessionProvider, SystemClock,
+    AdminService, Clock, DeviceMonitor, DisplayController, MusicAssistantConnection, PlayerMonitor,
+    SecretStore, SessionProvider, SystemClock,
 };
 
 pub use crate::admin::{admin_addresses, local_admin_addresses, reset_admin};
@@ -30,6 +29,8 @@ pub enum RunError {
     Scenario(#[from] jukelight_adapter_fake::UnknownScenario),
     #[error(transparent)]
     Settings(#[from] settings::SettingsError),
+    #[error("cannot read the Music Assistant connection: {0}")]
+    MusicAssistant(#[from] jukelight_application::StorageError),
     #[error("cannot serve HTTP: {0}")]
     Io(#[from] std::io::Error),
 }
@@ -58,19 +59,6 @@ pub async fn run(config: Config) -> Result<(), RunError> {
     {
         providers.push(provider);
     }
-    if let Some(address) = settings.service.current().music_assistant().cloned()
-        && let Ok(SecretValue::Set(token)) = settings.secrets.get(SecretName::MusicAssistantToken)
-    {
-        tracing::info!("following Music Assistant sessions");
-        let config = MusicAssistantConfig {
-            url: address,
-            token: Token::new(token.expose()),
-        };
-        let provider = MusicAssistantProvider::new(&config, Arc::clone(&clock));
-        tokio::spawn(provider.run());
-        providers.push(Arc::new(provider));
-    }
-
     let settings_service = Arc::new(settings.service);
     let admin = Arc::new(AdminService::new(
         settings.database,
@@ -78,8 +66,17 @@ pub async fn run(config: Config) -> Result<(), RunError> {
         fake.is_some(),
         Arc::clone(&clock),
     ));
-    let supervised = supervise(settings_service.subscribe(), fake, Arc::clone(&clock));
-    let monitor = PlayerMonitor::new(providers);
+    let music_assistant = Arc::new(MusicAssistantConnection::new(
+        Arc::clone(&settings_service),
+        settings.secrets as Arc<dyn SecretStore>,
+    )?);
+    let supervised = supervise(
+        settings_service.subscribe(),
+        music_assistant.subscribe_token(),
+        fake,
+        Arc::clone(&clock),
+    );
+    let monitor = PlayerMonitor::new(providers).with_provider_slot(supervised.providers);
     let player = monitor.handle();
     let display = DisplayController::new(*supervised.policies.borrow(), Arc::clone(&clock));
     let display_handle = display.handle();

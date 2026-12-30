@@ -299,4 +299,41 @@ mod music_assistant_import {
             "{texts}"
         );
     }
+
+    /// Spec: configuration, "Stored settings" ("Music Assistant connection
+    /// survives a restart").
+    #[test]
+    fn the_connection_survives_a_restart() {
+        use jukelight_application::MusicAssistantConnection;
+        use jukelight_domain::MusicAssistantAddress;
+        use std::sync::Arc;
+
+        let folder = tempfile::tempdir().unwrap();
+        let opened = settings::open(&config(folder.path(), &[])).unwrap();
+        let connection = MusicAssistantConnection::new(
+            Arc::new(opened.service),
+            Arc::clone(&opened.secrets) as Arc<dyn SecretStore>,
+        )
+        .unwrap();
+        connection
+            .store(
+                &MusicAssistantAddress::new(URL).unwrap(),
+                &Secret::new(TOKEN),
+            )
+            .unwrap();
+        drop(connection);
+        drop(opened.secrets);
+
+        let reopened = settings::open(&config(folder.path(), &[])).unwrap();
+        assert_eq!(
+            reopened
+                .service
+                .current()
+                .music_assistant()
+                .unwrap()
+                .as_str(),
+            URL
+        );
+        assert_eq!(token(&reopened), SecretValue::Set(Secret::new(TOKEN)));
+    }
 }
