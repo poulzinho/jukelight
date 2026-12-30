@@ -54,8 +54,37 @@ pub fn load(
     Ok((SecretKey::from_bytes(bytes), warning))
 }
 
-/// Creates the key file with a new key, never replacing one.
+/// Creates the key file with a new key, never replacing one. The key is
+/// written to a temporary owner-only file first and published with a hard
+/// link, so `secret.key` either holds a whole key or doesn't exist.
 fn create(path: &Path) -> std::io::Result<SecretKey> {
+    create_with(path, || {
+        SecretKey::generate().map_err(std::io::Error::other)
+    })
+}
+
+fn create_with(
+    path: &Path,
+    generate: impl FnOnce() -> std::io::Result<SecretKey>,
+) -> std::io::Result<SecretKey> {
+    if path.exists() {
+        return Err(ErrorKind::AlreadyExists.into());
+    }
+    let key = generate()?;
+    let temporary = path.with_file_name(format!(
+        ".{KEY_FILE}.{}.{}.tmp",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_nanos())
+    ));
+    let published =
+        write_new(&temporary, key.as_bytes()).and_then(|()| std::fs::hard_link(&temporary, path));
+    let _ = std::fs::remove_file(&temporary);
+    published.map(|()| key)
+}
+
+fn write_new(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -64,16 +93,8 @@ fn create(path: &Path) -> std::io::Result<SecretKey> {
         options.mode(0o600);
     }
     let mut file = options.open(path)?;
-    let key = SecretKey::generate().map_err(std::io::Error::other)?;
-    let written = file
-        .write_all(key.as_bytes())
-        .and_then(|()| file.sync_all());
-    if let Err(error) = written {
-        drop(file);
-        let _ = std::fs::remove_file(path);
-        return Err(error);
-    }
-    Ok(key)
+    file.write_all(bytes)?;
+    file.sync_all()
 }
 
 #[cfg(unix)]
@@ -85,4 +106,41 @@ fn readable_by_others(path: &Path) -> bool {
 #[cfg(not(unix))]
 fn readable_by_others(_path: &Path) -> bool {
     false
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+
+    /// Found in review (#70): a key that can't be made or written leaves no
+    /// `secret.key` behind, so the next start makes one.
+    #[test]
+    fn an_interrupted_write_leaves_no_key_file() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join(KEY_FILE);
+
+        let failed = create_with(&path, || Err(std::io::Error::other("no randomness")));
+
+        assert!(failed.is_err());
+        assert!(!path.exists());
+        assert_eq!(
+            std::fs::read_dir(folder.path()).unwrap().count(),
+            0,
+            "no temporary file left"
+        );
+        create(&path).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap().len(), 32);
+    }
+
+    #[test]
+    fn an_existing_key_is_never_replaced() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join(KEY_FILE);
+        std::fs::write(&path, [7u8; 32]).unwrap();
+        let error = create(&path).err().unwrap();
+        assert_eq!(error.kind(), ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&path).unwrap(), [7u8; 32]);
+    }
 }

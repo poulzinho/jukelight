@@ -257,7 +257,10 @@ impl MusicAssistantAddress {
         let host = if let Some(inner) = host.strip_prefix('[') {
             let inner = inner.strip_suffix(']').ok_or_else(refused)?;
             // Canonical, as in the stream URLs the host is compared with.
-            inner.parse::<Ipv6Addr>().map_err(|_| refused())?.to_string()
+            inner
+                .parse::<Ipv6Addr>()
+                .map_err(|_| refused())?
+                .to_string()
         } else if !host.is_empty()
             && host.len() <= MAX_HOST_CHARS
             && host
