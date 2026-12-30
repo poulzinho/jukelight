@@ -5,7 +5,8 @@ use std::sync::Arc;
 
 use jukelight_adapter_sqlite::{Database, EncryptedSecrets, OpenError};
 use jukelight_application::{
-    ChangeError, SecretName, SecretStore, SettingsRepository, SettingsService, StorageError,
+    ChangeError, SecretName, SecretStore, SecretValue, SettingsRepository, SettingsService,
+    StorageError,
 };
 use jukelight_domain::{MusicAssistantAddress, SettingsChange};
 
@@ -86,7 +87,26 @@ pub fn open(config: &Config) -> Result<Opened, SettingsError> {
         })?;
     }
 
-    let mut messages = if opened.seeded {
+    let mut messages = start_messages(config, opened.seeded, upgrading, import.is_some());
+    messages.extend(key_warning);
+    if secrets.get(SecretName::MusicAssistantToken)? == SecretValue::Unreadable {
+        messages.push(Message::Warn(format!(
+            "the {} can't be read (the secret key changed, or the value is damaged); connect Music Assistant again in the admin app",
+            SecretName::MusicAssistantToken.label()
+        )));
+    }
+    Ok(Opened {
+        service: opened.service,
+        database,
+        secrets,
+        messages,
+    })
+}
+
+/// What to log about the settings at start: the first start's import, or
+/// the variables still set but ignored.
+fn start_messages(config: &Config, seeded: bool, upgrading: bool, imported: bool) -> Vec<Message> {
+    if seeded {
         let mut messages = vec![Message::Info(
             if config.seed.set.is_empty() {
                 "stored the default settings; set Jukelight up in the admin app"
@@ -107,7 +127,7 @@ pub fn open(config: &Config) -> Result<Opened, SettingsError> {
     } else {
         let mut messages = Vec::new();
         if upgrading {
-            if import.is_some() {
+            if imported {
                 messages.push(Message::Info(
                     "imported MA_URL and MA_TOKEN from the environment; change Music Assistant in the admin app from now on".into(),
                 ));
@@ -137,14 +157,7 @@ pub fn open(config: &Config) -> Result<Opened, SettingsError> {
                 }),
         );
         messages
-    };
-    messages.extend(key_warning);
-    Ok(Opened {
-        service: opened.service,
-        database,
-        secrets,
-        messages,
-    })
+    }
 }
 
 impl Message {

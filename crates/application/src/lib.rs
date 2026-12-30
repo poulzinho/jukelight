@@ -5,6 +5,7 @@ mod admin;
 mod arbiter;
 mod display;
 mod monitor;
+mod music_assistant;
 mod names;
 mod ports;
 mod settings;
@@ -16,6 +17,7 @@ pub use admin::{
 pub use arbiter::arbitrate;
 pub use display::{DisplayController, DisplayHandle};
 pub use monitor::{DeviceSlot, PlayerHandle, PlayerMonitor};
+pub use music_assistant::{ConnectionStatus, MusicAssistantConnection, TokenState};
 pub use names::SpeakerNames;
 pub use ports::{
     AdminAccount, AdminRepository, AdminSession, ArtworkError, ArtworkId, ArtworkSize,

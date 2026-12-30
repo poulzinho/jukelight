@@ -126,3 +126,42 @@ fn a_key_file_others_can_read_is_reported() {
         opened.messages
     );
 }
+
+/// Spec: secrets, "A secret that can't be read" ("Another key").
+#[test]
+fn another_key_makes_the_token_unreadable_and_says_so() {
+    let folder = tempfile::tempdir().unwrap();
+    let opened = settings::open(&config(
+        folder.path(),
+        &[("JUKELIGHT_SECRET_KEY", EXAMPLE_KEY)],
+    ))
+    .unwrap();
+    opened
+        .secrets
+        .put(
+            SecretName::MusicAssistantToken,
+            &Secret::new("example-token-1234567890"),
+        )
+        .unwrap();
+    drop(opened);
+
+    // 32 bytes of 8.
+    let other = "CAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg=";
+    let opened =
+        settings::open(&config(folder.path(), &[("JUKELIGHT_SECRET_KEY", other)])).unwrap();
+
+    assert_eq!(
+        opened.secrets.get(SecretName::MusicAssistantToken).unwrap(),
+        SecretValue::Unreadable
+    );
+    let warning = opened
+        .messages
+        .iter()
+        .find_map(|message| match message {
+            Message::Warn(text) if text.contains("Music Assistant token") => Some(text.clone()),
+            _ => None,
+        })
+        .expect("a warning about the token");
+    assert!(warning.contains("can't be read"), "{warning}");
+    assert!(!warning.contains("example-token"), "{warning}");
+}
