@@ -242,6 +242,76 @@ async fn disconnecting_stops_the_requests() {
     assert_eq!(server.count(), asked, "Music Assistant is no longer asked");
 }
 
+/// A Music Assistant server that answers `players/get` only after a
+/// while, with a real answer, so a poll would go on to its next request.
+#[derive(Clone, Default)]
+struct SlowServer {
+    commands: Arc<Mutex<Vec<String>>>,
+}
+
+impl SlowServer {
+    async fn start() -> (Self, MusicAssistantAddress) {
+        let server = Self::default();
+        let app = Router::new()
+            .route(
+                "/api",
+                post(
+                    |State(server): State<SlowServer>, body: axum::Json<serde_json::Value>| async move {
+                        let command = body["command"].as_str().unwrap_or_default().to_owned();
+                        server.commands.lock().unwrap().push(command.clone());
+                        let file = match command.as_str() {
+                            "players/get" => {
+                                tokio::time::sleep(Duration::from_millis(1500)).await;
+                                "player.json"
+                            }
+                            "player_queues/get" => "queue.json",
+                            "player_queues/items" => "items.json",
+                            _ => "providers.json",
+                        };
+                        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                            .join("../adapter-music-assistant/tests/fixtures/qobuz")
+                            .join(file);
+                        std::fs::read_to_string(path).unwrap()
+                    },
+                ),
+            )
+            .with_state(server.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        let address = MusicAssistantAddress::new(&format!("http://127.0.0.1:{port}")).unwrap();
+        (server, address)
+    }
+}
+
+/// Found in review (#70): a disconnect stops a poll that is waiting for an
+/// answer, so nothing more is asked once the answer arrives.
+#[tokio::test]
+async fn a_disconnect_stops_a_running_poll() {
+    let mut world = world();
+    let (server, address) = SlowServer::start().await;
+    world
+        .connection
+        .store(&address, &Secret::new("example-token-a"))
+        .unwrap();
+    let old = next_provider(&mut world.slots, None).await.unwrap();
+    until("the slow request is under way", || {
+        !server.commands.lock().unwrap().is_empty()
+    })
+    .await;
+
+    world.connection.remove().unwrap();
+    assert!(next_provider(&mut world.slots, Some(&old)).await.is_none());
+    drop(old);
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+
+    assert_eq!(
+        *server.commands.lock().unwrap(),
+        vec!["players/get".to_owned()],
+        "nothing is asked after the disconnect"
+    );
+}
+
 /// Collects log output in memory.
 #[derive(Clone, Default)]
 struct Logs(Arc<Mutex<Vec<u8>>>);

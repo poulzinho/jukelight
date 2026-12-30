@@ -14,6 +14,7 @@ use jukelight_application::{
 };
 use jukelight_domain::{DisplayPolicy, PlayerAddress, Settings};
 use tokio::sync::watch;
+use tokio::task::AbortHandle;
 
 /// What the monitor and the display controller follow.
 pub struct Supervised {
@@ -36,7 +37,8 @@ pub fn supervise(
     let first = settings.borrow_and_update().clone();
     let mut address = first.player().cloned();
     let mut connection = connections.borrow_and_update().clone();
-    let (providers, provider_slots) = watch::channel(provider_for(connection.as_ref(), &clock));
+    let (first_provider, mut polling) = provider_for(connection.as_ref(), &clock);
+    let (providers, provider_slots) = watch::channel(first_provider);
     let (devices, device_slots) = watch::channel(match &fake {
         Some(fake) => Some(Arc::clone(fake)),
         None => device_for(address.as_ref(), &clock),
@@ -63,8 +65,14 @@ pub fn supervise(
                     tracing::info!("the Music Assistant token changed");
                 }
                 connection = next_connection;
-                // Dropping the old provider ends its polling.
-                providers.send_replace(provider_for(connection.as_ref(), &clock));
+                // Stop the old provider's poll now, even one waiting for an
+                // answer, then hand over the new provider.
+                if let Some(old) = polling.take() {
+                    old.abort();
+                }
+                let (provider, next_polling) = provider_for(connection.as_ref(), &clock);
+                polling = next_polling;
+                providers.send_replace(provider);
             }
             if fake.is_none() && next.player() != address.as_ref() {
                 address = next.player().cloned();
@@ -100,11 +108,15 @@ fn device_for(address: Option<&PlayerAddress>, clock: &Arc<dyn Clock>) -> Device
     })
 }
 
-/// A provider for a stored address with a readable token, else none.
-fn provider_for(connection: Option<&Connection>, clock: &Arc<dyn Clock>) -> ProviderSlot {
+/// A provider for a usable connection, else none, and the handle that
+/// stops its polling.
+fn provider_for(
+    connection: Option<&Connection>,
+    clock: &Arc<dyn Clock>,
+) -> (ProviderSlot, Option<AbortHandle>) {
     let Some(connection) = connection else {
         tracing::info!("not following Music Assistant");
-        return None;
+        return (None, None);
     };
     tracing::info!("following Music Assistant sessions");
     let config = MusicAssistantConfig {
@@ -112,8 +124,11 @@ fn provider_for(connection: Option<&Connection>, clock: &Arc<dyn Clock>) -> Prov
         token: Token::new(connection.token.expose()),
     };
     let provider = MusicAssistantProvider::new(&config, Arc::clone(clock));
-    tokio::spawn(provider.run());
-    Some(Arc::new(provider) as Arc<dyn SessionProvider>)
+    let polling = tokio::spawn(provider.run()).abort_handle();
+    (
+        Some(Arc::new(provider) as Arc<dyn SessionProvider>),
+        Some(polling),
+    )
 }
 
 fn names_of(settings: &Settings) -> SpeakerNames {
