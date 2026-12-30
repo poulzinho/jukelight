@@ -3,7 +3,7 @@ import { defineConfig } from '@playwright/test'
 /**
  * Screenshots of the admin app against the real backend binary, on a
  * desktop and a phone. Each group of tests starts its own backend with a
- * fresh data folder: the admin can be created only once per folder.
+ * fresh data folder: each data folder holds one admin.
  *
  * Build first: `npm run build` here and in web/kiosk, then `cargo build`.
  */

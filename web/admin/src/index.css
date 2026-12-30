@@ -2,8 +2,8 @@
 @import '@fontsource-variable/figtree';
 
 /*
- * The admin app is read at arm's length, so it is sized in rem, unlike the
- * kiosk (vmin, read from across the room); it shares the kiosk's colours.
+ * People read the admin app at arm's length, so its sizes use rem. The
+ * kiosk, read from across the room, uses vmin. Both share the colours.
  */
 @theme {
   --font-sans: 'Figtree Variable', ui-sans-serif, system-ui, sans-serif;
