@@ -85,4 +85,4 @@
 - [x] 4.7 Found in review (#68): after `reset-admin`, the kiosk shows the code only on the idle screen, and not at all while the display agent keeps the screen off; say so, and show how to read the code on the host instead
 - [x] 4.8 Found in review (#68): the README's screenshot commands build only the kiosk before the backend, so the admin app's screenshot tests find a placeholder; build the admin app first
 - [x] 4.9 Found in review (#68): a setup request that never answers (headers or body) stops the kiosk's polling; give each request a deadline that covers the body, abort it, keep polling, and test both cases
-- [ ] 4.5 Verify the layer (as 3.7); open the pull request and verify CI is green
+- [x] 4.5 Verify the layer (as 3.7); open the pull request and verify CI is green
