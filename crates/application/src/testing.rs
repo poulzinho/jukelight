@@ -14,8 +14,8 @@ use tokio::sync::{mpsc, watch};
 use std::collections::HashMap;
 
 use crate::{
-    AdminAccount, AdminRepository, AdminSession, Clock, DeviceMonitor, NewSession, SessionProvider,
-    SettingsRepository, StorageError,
+    AdminAccount, AdminRepository, AdminSession, Clock, DeviceMonitor, NewSession, Secret,
+    SecretName, SecretStore, SecretValue, SessionProvider, SettingsRepository, StorageError,
 };
 
 /// A provider whose claim and content are set by the test. Setting the
@@ -219,6 +219,41 @@ impl SettingsRepository for InMemorySettings {
 
     fn stored_before_music_assistant(&self) -> Result<bool, StorageError> {
         Ok(self.before_music_assistant.load(Ordering::Relaxed))
+    }
+}
+
+/// Secrets kept in memory, in plain text: for tests only. A secret can be
+/// made unreadable, as a changed key would.
+#[derive(Default)]
+pub struct InMemorySecrets {
+    /// `None`: stored but unreadable.
+    stored: Mutex<HashMap<SecretName, Option<Secret>>>,
+}
+
+impl InMemorySecrets {
+    /// Makes a stored secret unreadable until it is stored again.
+    pub fn make_unreadable(&self, name: SecretName) {
+        lock(&self.stored).insert(name, None);
+    }
+}
+
+impl SecretStore for InMemorySecrets {
+    fn get(&self, name: SecretName) -> Result<SecretValue, StorageError> {
+        Ok(match lock(&self.stored).get(&name) {
+            None => SecretValue::NotSet,
+            Some(None) => SecretValue::Unreadable,
+            Some(Some(secret)) => SecretValue::Set(secret.clone()),
+        })
+    }
+
+    fn put(&self, name: SecretName, secret: &Secret) -> Result<(), StorageError> {
+        lock(&self.stored).insert(name, Some(secret.clone()));
+        Ok(())
+    }
+
+    fn remove(&self, name: SecretName) -> Result<(), StorageError> {
+        lock(&self.stored).remove(&name);
+        Ok(())
     }
 }
 

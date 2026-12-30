@@ -17,8 +17,8 @@ use std::collections::BTreeMap;
 use jukelight_domain::{Content, DeviceSnapshot, Settings, SettingsChange, Timestamp};
 
 use crate::{
-    AdminAccount, AdminRepository, AdminSession, DeviceMonitor, NewSession, SessionProvider,
-    SettingsRepository,
+    AdminAccount, AdminRepository, AdminSession, DeviceMonitor, NewSession, Secret, SecretName,
+    SecretStore, SecretValue, SessionProvider, SettingsRepository,
 };
 
 /// How long the contract waits for an expected snapshot.
@@ -391,4 +391,39 @@ fn sessions_follow_their_admin(
         repository.session("hash-other").expect("read"),
         of_admin("other")
     );
+}
+
+/// What every [`SecretStore`] must do (spec: secrets). Encryption itself
+/// is checked by the adapter's own tests.
+pub fn secret_store_contract(store: &dyn SecretStore) {
+    let name = SecretName::MusicAssistantToken;
+    let read = |what: &str| {
+        store
+            .get(name)
+            .unwrap_or_else(|error| panic!("{what}: {error}"))
+    };
+
+    // 1. Nothing is set at first.
+    assert_eq!(read("read an empty store"), SecretValue::NotSet);
+
+    // 2. A stored secret comes back as stored.
+    let first = Secret::new("example-token-1234567890");
+    store.put(name, &first).expect("store a secret");
+    assert_eq!(read("read the stored secret"), SecretValue::Set(first));
+
+    // 3. Storing again replaces it.
+    let second = Secret::new("example-token-0987654321");
+    store.put(name, &second).expect("replace the secret");
+    assert_eq!(read("read the replaced secret"), SecretValue::Set(second));
+
+    // 4. Removing it leaves nothing, and removing again is fine.
+    store.remove(name).expect("remove the secret");
+    assert_eq!(read("read after removing"), SecretValue::NotSet);
+    store.remove(name).expect("remove a secret that isn't set");
+
+    // 5. A secret of any length and with any characters survives.
+    let unusual = Secret::new("é ünïcode, spaces and \"quotes\" ".repeat(40));
+    store.put(name, &unusual).expect("store a long secret");
+    assert_eq!(read("read the long secret"), SecretValue::Set(unusual));
+    store.remove(name).expect("clean up");
 }

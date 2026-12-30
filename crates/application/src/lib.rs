@@ -20,7 +20,7 @@ pub use names::SpeakerNames;
 pub use ports::{
     AdminAccount, AdminRepository, AdminSession, ArtworkError, ArtworkId, ArtworkSize,
     ArtworkSource, BrandLogos, Clock, DeviceMonitor, FoundPlayer, Image, NewSession,
-    PlayerDiscovery, PlayerProbe, ProbeError, ProbedPlayer, SessionProvider, SettingsRepository,
-    StorageError, SystemClock,
+    PlayerDiscovery, PlayerProbe, ProbeError, ProbedPlayer, Secret, SecretName, SecretStore,
+    SecretValue, SessionProvider, SettingsRepository, StorageError, SystemClock,
 };
 pub use settings::{ChangeError, Opened, SettingsService};
