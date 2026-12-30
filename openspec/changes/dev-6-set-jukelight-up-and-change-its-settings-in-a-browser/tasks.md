@@ -73,7 +73,7 @@
 - [x] 3.17 Found in review (#67): a failed logout is hidden and the admin stays logged in without a word; say so, and leave the page only once the logout worked
 - [x] 3.18 Found in review (#67): no pseudo-locale test reaches the "Done" view; add one
 - [x] 3.19 Found in review (#67): passive wording in three messages and two comments; task 3.1 names ESLint where the app uses Oxlint; task 3.6's last sentence is long and passive
-- [ ] 3.7 Verify the layer (as 1.9, plus the admin app's lint, typecheck and tests); open the pull request and verify CI is green
+- [x] 3.7 Verify the layer (as 1.9, plus the admin app's lint, typecheck and tests); open the pull request and verify CI is green
 
 ## 4. The "Set me up" screen, docs and acceptance (stack layer 4, DEV-74: kiosk, docs, reference host)
 
