@@ -2,6 +2,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use futures::stream::BoxStream;
 use futures::{StreamExt, stream};
 use jukelight_domain::{DeviceSnapshot, PlayerEvent, PlayerSnapshot, detect_changes};
 use tokio::sync::{broadcast, watch};
@@ -22,7 +23,7 @@ const SETTLE: Duration = Duration::from_secs(2);
 /// normal progress, which is what live clients need.
 pub struct PlayerMonitor {
     providers: Vec<Arc<dyn SessionProvider>>,
-    names: SpeakerNames,
+    names: Mutex<SpeakerNames>,
     /// The last device report, to rebuild from when a provider updates.
     last_device: Mutex<Option<DeviceSnapshot>>,
     current: watch::Sender<PlayerSnapshot>,
@@ -35,6 +36,10 @@ pub struct PlayerMonitor {
     /// A change was held back from `published` while a provider settled.
     held_back: AtomicBool,
 }
+
+/// The device to follow, or none while no player is set. Each new value
+/// replaces the device followed before.
+pub type DeviceSlot = Option<Arc<dyn DeviceMonitor>>;
 
 /// Read access to a running monitor, for the HTTP layer and other consumers.
 #[derive(Clone)]
@@ -57,7 +62,7 @@ impl PlayerMonitor {
         let (events, _) = broadcast::channel(EVENT_CAPACITY);
         Self {
             providers,
-            names,
+            names: Mutex::new(names),
             last_device: Mutex::new(None),
             current,
             published,
@@ -104,7 +109,17 @@ impl PlayerMonitor {
 
     fn rebuild(&self, device: &DeviceSnapshot) {
         let settling = self.waits_for_settling(device);
-        let next = self.names.apply(arbitrate(device, &self.providers));
+        let next = self
+            .names
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .apply(arbitrate(device, &self.providers));
+        self.publish(next, settling);
+    }
+
+    /// Publishes `next` as the current snapshot, and to live clients unless
+    /// a provider is settling.
+    fn publish(&self, next: PlayerSnapshot, settling: bool) {
         let changes = detect_changes(&self.current.borrow(), &next);
 
         // While a provider settles, live clients keep what they had; the
@@ -155,9 +170,34 @@ impl PlayerMonitor {
         true
     }
 
-    /// Follows the device and the providers until the device stream ends.
+    /// Follows one device and the providers until the device stream ends.
     pub async fn run(self, device: Arc<dyn DeviceMonitor>) {
-        let mut snapshots = device.snapshots();
+        let (_devices, slots) = watch::channel(Some(device));
+        let (_names, names) = watch::channel(self.current_names());
+        self.follow(slots, names, true).await;
+    }
+
+    /// Follows the device in `devices` and the providers, switching device
+    /// and speaker names as they change, until both channels close.
+    pub async fn run_with(
+        self,
+        devices: watch::Receiver<DeviceSlot>,
+        names: watch::Receiver<SpeakerNames>,
+    ) {
+        self.follow(devices, names, false).await;
+    }
+
+    async fn follow(
+        self,
+        mut devices: watch::Receiver<DeviceSlot>,
+        mut names: watch::Receiver<SpeakerNames>,
+        end_with_the_device: bool,
+    ) {
+        let mut snapshots = Self::snapshots_of(devices.borrow_and_update().as_ref());
+        *self.names.lock().unwrap_or_else(PoisonError::into_inner) =
+            names.borrow_and_update().clone();
+        let mut names_open = true;
+        let mut devices_open = true;
         let mut updates = stream::select_all(self.providers.iter().map(|p| p.updates()));
         let mut deadline = self.deadline.subscribe();
         loop {
@@ -165,7 +205,34 @@ impl PlayerMonitor {
             tokio::select! {
                 snapshot = snapshots.next() => match snapshot {
                     Some(snapshot) => self.apply(&snapshot),
-                    None => return,
+                    None if end_with_the_device => return,
+                    // The device's stream ended: wait for the next device.
+                    None => snapshots = stream::pending().boxed(),
+                },
+                changed = devices.changed(), if devices_open => {
+                    if changed.is_ok() {
+                        // Dropping the old stream ends its connection, so
+                        // the old player's reports can't arrive any more.
+                        snapshots = Self::snapshots_of(devices.borrow_and_update().as_ref());
+                        self.forget_device();
+                    } else {
+                        devices_open = false;
+                        if !names_open && !end_with_the_device {
+                            return;
+                        }
+                    }
+                },
+                changed = names.changed(), if names_open => {
+                    if changed.is_ok() {
+                        *self.names.lock().unwrap_or_else(PoisonError::into_inner) =
+                            names.borrow_and_update().clone();
+                        self.refresh();
+                    } else {
+                        names_open = false;
+                        if !devices_open && !end_with_the_device {
+                            return;
+                        }
+                    }
                 },
                 Some(()) = updates.next() => self.refresh(),
                 // A settling provider ran out of time: show what is known.
@@ -178,6 +245,42 @@ impl PlayerMonitor {
                 _ = deadline.changed() => {}
             }
         }
+    }
+}
+
+impl PlayerMonitor {
+    fn snapshots_of(device: Option<&Arc<dyn DeviceMonitor>>) -> BoxStream<'static, DeviceSnapshot> {
+        match device {
+            Some(device) => device.snapshots(),
+            None => stream::pending().boxed(),
+        }
+    }
+
+    fn current_names(&self) -> SpeakerNames {
+        self.names
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// After a switch: nothing known about the new player yet, and nothing
+    /// of the old one may show.
+    fn forget_device(&self) {
+        for provider in &self.providers {
+            provider.reset();
+        }
+        *self
+            .last_device
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = None;
+        *self
+            .settling_since
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = None;
+        self.deadline
+            .send_if_modified(|deadline| deadline.take().is_some());
+        self.held_back.store(false, Ordering::Relaxed);
+        self.publish(PlayerSnapshot::nothing_playing(""), false);
     }
 }
 

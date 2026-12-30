@@ -85,9 +85,19 @@ struct Session {
     playlist: Vec<PlaylistEntry>,
 }
 
+/// The player's base URL. An IPv6 address goes in brackets, so its colons
+/// can't be mistaken for the port's.
+pub fn base_url(host: &str, port: u16) -> String {
+    if host.contains(':') {
+        format!("http://[{host}]:{port}")
+    } else {
+        format!("http://{host}:{port}")
+    }
+}
+
 impl BluosMonitor {
     pub fn new(config: &BluosConfig, clock: Arc<dyn Clock>) -> Self {
-        let base_url = format!("http://{}:{}", config.host, config.port);
+        let base_url = base_url(&config.host, config.port);
         Self {
             inner: Arc::new(Inner {
                 base_url,
@@ -124,7 +134,17 @@ impl DeviceMonitor for BluosMonitor {
 }
 
 impl Inner {
+    /// Polls until the stream is dropped. A drop ends it at once, also in
+    /// the middle of a request: a player Jukelight no longer follows is no
+    /// longer asked.
     async fn run(self: Arc<Self>, sender: mpsc::Sender<DeviceSnapshot>) {
+        tokio::select! {
+            () = self.follow(&sender) => {}
+            () = sender.closed() => {}
+        }
+    }
+
+    async fn follow(&self, sender: &mpsc::Sender<DeviceSnapshot>) {
         let mut session = Session::default();
         let mut last: Option<DeviceSnapshot> = None;
         let mut backoff = self.timing.backoff_start;

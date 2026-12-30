@@ -6,7 +6,7 @@
 // Usage, from the repository's root: node .github/social-preview/render.mjs
 import { spawn } from 'node:child_process'
 import { createServer } from 'node:net'
-import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -62,6 +62,9 @@ async function waitForBackend(backend) {
 
 await assertPortFree()
 const workDir = mkdtempSync(join(tmpdir(), 'jukelight-social-preview-'))
+// The backend's settings database, removed with the rest of the folder.
+const dataDir = join(workDir, 'data')
+mkdirSync(dataDir)
 // The backend listens on all interfaces, as it always does, for the few
 // seconds the rendering takes. The fake "classical" scenario of the e2e tests: example player and
 // speakers; the album replaces its track, queue and art below.
@@ -73,6 +76,7 @@ const backend = spawn(join(root, 'target', 'debug', 'jukelight'), [], {
     HTTP_PORT: String(PORT),
     LOG_LEVEL: 'warn',
     BRAND_ASSETS_DIR: workDir,
+    DATA_DIR: dataDir,
   },
   stdio: 'inherit',
 })

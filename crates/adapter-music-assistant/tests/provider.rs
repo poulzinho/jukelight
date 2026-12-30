@@ -331,6 +331,115 @@ mod paused_groups {
         assert!(!provider.claims(&stopped));
     }
 
+    /// Found in review (#64): after a switch to another player, nothing of the
+    /// old player's group stays: a stopped new player isn't claimed, and
+    /// the old track is gone.
+    #[tokio::test]
+    async fn reset_forgets_the_old_players_group() {
+        let server = TestServer::start("group-playing").await;
+        let provider = held(&server).await;
+
+        provider.reset();
+
+        let other = DeviceSnapshot {
+            player_key: "112233445566".into(),
+            ..stopped_on_its_own_queue()
+        };
+        provider.follow(&other);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(!provider.claims(&other));
+        assert_eq!(provider.content(), None);
+    }
+
+    /// Found in review (#64): a poll for the old player that ends after the
+    /// reset can't bring back its answer.
+    #[tokio::test]
+    async fn an_old_answer_after_the_reset_is_ignored() {
+        let server = TestServer::start("group-playing").await;
+        server.delay("players/get", Duration::from_millis(200));
+        let provider = server.provider(TOKEN, FAST);
+        provider.follow(&airplay_device());
+        // The poll waits for players/get.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+
+        provider.reset();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+
+        let other = DeviceSnapshot {
+            player_key: "112233445566".into(),
+            ..airplay_device()
+        };
+        assert!(!provider.claims(&other), "the old answer came back");
+    }
+
+    /// Found in review (#64): nor can it bring back its group.
+    #[tokio::test]
+    async fn an_old_group_after_the_reset_is_ignored() {
+        let server = TestServer::start("group-playing").await;
+        server.delay("player_queues/get", Duration::from_millis(200));
+        let provider = server.provider(TOKEN, FAST);
+        provider.follow(&airplay_device());
+        // The poll has its answer and waits for player_queues/get.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+
+        provider.reset();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+
+        let other = DeviceSnapshot {
+            player_key: "112233445566".into(),
+            ..stopped_on_its_own_queue()
+        };
+        provider.follow(&other);
+        // Long enough for a poll that would hold the old group.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(!provider.claims(&other), "the old group came back");
+        assert_eq!(provider.content(), None);
+    }
+
+    /// Found in review (#64): resets falling at many points of a poll,
+    /// before, between and after its requests, never let the old player's
+    /// answer, group or content come back. The interleavings can't be
+    /// forced from outside, so the reset moves through the poll in steps.
+    #[tokio::test]
+    async fn resets_anywhere_in_a_poll_leave_nothing_behind() {
+        for step in 0..12u64 {
+            let server = TestServer::start("group-playing").await;
+            server.delay("players/get", Duration::from_millis(15));
+            server.delay("player_queues/get", Duration::from_millis(15));
+            let provider = server.provider(TOKEN, FAST);
+            provider.follow(&airplay_device());
+            tokio::time::sleep(Duration::from_millis(step * 5)).await;
+
+            provider.reset();
+            // Long enough for any poll that was running to end.
+            tokio::time::sleep(Duration::from_millis(200)).await;
+
+            let airplay = DeviceSnapshot {
+                player_key: "112233445566".into(),
+                ..airplay_device()
+            };
+            assert!(
+                !provider.claims(&airplay),
+                "step {step}: the old answer came back"
+            );
+            assert_eq!(
+                provider.content(),
+                None,
+                "step {step}: old content was published"
+            );
+            let stopped = DeviceSnapshot {
+                player_key: "112233445566".into(),
+                ..stopped_on_its_own_queue()
+            };
+            provider.follow(&stopped);
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            assert!(
+                !provider.claims(&stopped),
+                "step {step}: the old group came back"
+            );
+        }
+    }
+
     #[tokio::test]
     async fn queue_cleared() {
         let server = TestServer::start("group-playing").await;

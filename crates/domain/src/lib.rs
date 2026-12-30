@@ -9,6 +9,7 @@ mod changes;
 mod display;
 mod playback;
 mod quality;
+mod settings;
 mod time;
 
 pub use changes::{Changes, POSITION_TOLERANCE, PlayerEvent, detect_changes};
@@ -21,5 +22,9 @@ pub use playback::{
 pub use quality::{
     AudioFormat, AudioQuality, Change, Decibels, Delivery, QualityClass, QualityMeasure, is_pcm,
     signal_class,
+};
+pub use settings::{
+    DEFAULT_PLAYER_PORT, MAX_MINUTES, MAX_NAME_CHARS, MAX_SPEAKER_NAMES, PlayerAddress, Refused,
+    RefusedField, SettingField, Settings, SettingsChange,
 };
 pub use time::Timestamp;

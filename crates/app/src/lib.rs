@@ -1,22 +1,22 @@
 //! Jukelight's composition root: configuration, wiring and lifecycle.
 
 pub mod config;
+pub mod settings;
+mod supervisor;
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use jukelight_adapter_artwork::{ArtworkProxy, LogoFolder};
-use jukelight_adapter_bluos::{BluosConfig, BluosMonitor};
 use jukelight_adapter_fake::FakeDevice;
 use jukelight_adapter_http::{HttpConfig, router_with_shutdown};
 use jukelight_adapter_music_assistant::{MusicAssistantProvider, UrlError};
 use jukelight_application::{
-    Clock, DeviceMonitor, DisplayController, PlayerMonitor, SessionProvider, SpeakerNames,
-    SystemClock,
+    Clock, DeviceMonitor, DisplayController, PlayerMonitor, SessionProvider, SystemClock,
 };
-use jukelight_domain::DisplayPolicy;
 
-use crate::config::{Config, DeviceConfig};
+use crate::config::Config;
+pub use crate::supervisor::{Supervised, supervise};
 
 #[derive(Debug, thiserror::Error)]
 pub enum RunError {
@@ -24,39 +24,32 @@ pub enum RunError {
     Scenario(#[from] jukelight_adapter_fake::UnknownScenario),
     #[error("MA_URL: {0}")]
     MusicAssistantUrl(#[from] UrlError),
+    #[error(transparent)]
+    Settings(#[from] settings::SettingsError),
     #[error("cannot serve HTTP: {0}")]
     Io(#[from] std::io::Error),
 }
 
 /// Runs Jukelight until the process receives Ctrl-C or SIGTERM.
 pub async fn run(config: Config) -> Result<(), RunError> {
-    for warning in &config.warnings {
-        tracing::warn!("{warning}");
-    }
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+    let settings = settings::open(&config)?;
+    for message in &settings.messages {
+        message.log();
+    }
 
     // The fake device's controls must live as long as the device.
-    let (device, _fake_controls): (Arc<dyn DeviceMonitor>, _) = match &config.device {
-        DeviceConfig::Bluos { host, port } => {
-            tracing::info!("following a BluOS player");
-            let config = BluosConfig {
-                host: host.clone(),
-                port: *port,
-            };
-            (
-                Arc::new(BluosMonitor::new(&config, Arc::clone(&clock))),
-                None,
-            )
-        }
-        DeviceConfig::Fake { scenario } => {
+    let (fake, _fake_controls): (Option<Arc<dyn DeviceMonitor>>, _) = match &config.fake_device {
+        Some(scenario) => {
             tracing::info!(scenario, "using the fake device");
             let (device, controls) = FakeDevice::new(scenario, Arc::clone(&clock))?;
-            (Arc::new(device), Some(controls))
+            (Some(Arc::new(device)), Some(controls))
         }
+        None => (None, None),
     };
 
     let mut providers: Vec<Arc<dyn SessionProvider>> = Vec::new();
-    if let DeviceConfig::Fake { scenario } = &config.device
+    if let Some(scenario) = &config.fake_device
         && let Some(provider) = jukelight_adapter_fake::music_assistant(scenario, clock.as_ref())
     {
         providers.push(provider);
@@ -68,21 +61,13 @@ pub async fn run(config: Config) -> Result<(), RunError> {
         providers.push(Arc::new(provider));
     }
 
-    let monitor = PlayerMonitor::with_names(
-        providers,
-        SpeakerNames::new(
-            config.speaker_names.clone(),
-            config.player_output_name.clone(),
-        ),
-    );
+    let supervised = supervise(settings.service.subscribe(), fake, Arc::clone(&clock));
+    let monitor = PlayerMonitor::new(providers);
     let player = monitor.handle();
-    let display = DisplayController::new(
-        DisplayPolicy::new(config.display_grace).with_input_limit(config.input_display_limit),
-        Arc::clone(&clock),
-    );
+    let display = DisplayController::new(*supervised.policies.borrow(), Arc::clone(&clock));
     let display_handle = display.handle();
-    tokio::spawn(display.run(player.subscribe_published()));
-    tokio::spawn(monitor.run(device));
+    tokio::spawn(display.run_with(player.subscribe_published(), supervised.policies));
+    tokio::spawn(monitor.run_with(supervised.devices, supervised.names));
 
     let (stop, shutdown) = tokio::sync::watch::channel(false);
     let app = router_with_shutdown(

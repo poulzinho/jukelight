@@ -1,10 +1,14 @@
-//! Configuration from environment variables (design decision 10).
+//! Configuration from environment variables: the start-up settings, and
+//! the seed imported on the first start (spec: configuration, "Import from
+//! the environment once" and "Settings that stay in the environment").
 
 #![allow(clippy::unwrap_used, clippy::expect_used)] // tests may panic on bad test data
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 
-use jukelight::config::{Config, DeviceConfig};
+use jukelight::config::Config;
+use jukelight_domain::PlayerAddress;
 
 fn parse(pairs: &[(&str, &str)]) -> Result<Config, String> {
     let env: HashMap<String, String> = pairs
@@ -15,78 +19,51 @@ fn parse(pairs: &[(&str, &str)]) -> Result<Config, String> {
 }
 
 #[test]
-fn bluos_with_defaults() {
-    let config = parse(&[("BLUOS_HOST", "192.168.1.40")]).unwrap();
-    assert_eq!(
-        config.device,
-        DeviceConfig::Bluos {
-            host: "192.168.1.40".into(),
-            port: 11000
-        }
-    );
+fn defaults() {
+    let config = parse(&[]).unwrap();
+    assert_eq!(config.fake_device, None);
     assert_eq!(config.http_port, 8080);
     assert_eq!(config.log_level, "info");
-    assert_eq!(
-        config.brand_assets,
-        std::path::PathBuf::from("/brand-assets")
-    );
+    assert_eq!(config.data_dir, PathBuf::from("/data"));
+    assert_eq!(config.brand_assets, PathBuf::from("/brand-assets"));
+    assert_eq!(config.seed.settings, jukelight_domain::Settings::default());
+    assert_eq!(config.seed.set, Vec::<&str>::new());
 }
 
 #[test]
-fn brand_assets_folder() {
+fn bluos_host_is_no_longer_required() {
+    let config = parse(&[]).unwrap();
+    assert_eq!(config.seed.settings.player(), None);
+}
+
+#[test]
+fn folders() {
     let config = parse(&[
-        ("BLUOS_HOST", "192.168.1.40"),
         ("BRAND_ASSETS_DIR", "/srv/logos"),
+        ("DATA_DIR", "/srv/jukelight"),
     ])
     .unwrap();
-    assert_eq!(config.brand_assets, std::path::PathBuf::from("/srv/logos"));
-}
-
-#[test]
-fn bluos_host_is_required() {
-    let error = parse(&[]).unwrap_err();
-    assert!(error.contains("BLUOS_HOST"), "{error}");
+    assert_eq!(config.brand_assets, PathBuf::from("/srv/logos"));
+    assert_eq!(config.data_dir, PathBuf::from("/srv/jukelight"));
 }
 
 #[test]
 fn explicit_values() {
-    let config = parse(&[
-        ("BLUOS_HOST", "player.local"),
-        ("BLUOS_PORT", "11001"),
-        ("HTTP_PORT", "9090"),
-        ("LOG_LEVEL", "debug"),
-    ])
-    .unwrap();
-    assert_eq!(
-        config.device,
-        DeviceConfig::Bluos {
-            host: "player.local".into(),
-            port: 11001
-        }
-    );
+    let config = parse(&[("HTTP_PORT", "9090"), ("LOG_LEVEL", "debug")]).unwrap();
     assert_eq!(config.http_port, 9090);
     assert_eq!(config.log_level, "debug");
 }
 
 #[test]
 fn fake_device() {
-    let config = parse(&[("JUKELIGHT_DEVICE", "fake:paused")]).unwrap();
-    assert_eq!(
-        config.device,
-        DeviceConfig::Fake {
-            scenario: "paused".into()
-        }
-    );
-}
-
-#[test]
-fn fake_device_ignores_bluos_host() {
     let config = parse(&[
         ("JUKELIGHT_DEVICE", "fake:paused"),
         ("BLUOS_HOST", "192.168.1.40"),
     ])
     .unwrap();
-    assert!(matches!(config.device, DeviceConfig::Fake { .. }));
+    assert_eq!(config.fake_device.as_deref(), Some("paused"));
+    // The seed still holds the player: the fake one never replaces it.
+    assert!(config.seed.settings.player().is_some());
 }
 
 #[test]
@@ -105,27 +82,121 @@ fn unknown_device_kind() {
 }
 
 #[test]
-fn invalid_ports() {
-    for (key, value) in [
-        ("BLUOS_PORT", "abc"),
-        ("HTTP_PORT", "0"),
-        ("HTTP_PORT", "70000"),
-    ] {
-        let error = parse(&[("BLUOS_HOST", "192.168.1.40"), (key, value)]).unwrap_err();
-        assert!(error.contains(key), "{key}={value}: {error}");
+fn invalid_http_port() {
+    for value in ["0", "70000", "abc"] {
+        let error = parse(&[("HTTP_PORT", value)]).unwrap_err();
+        assert!(error.contains("HTTP_PORT"), "{value}: {error}");
     }
 }
 
 #[test]
 fn invalid_log_level() {
-    let error = parse(&[("BLUOS_HOST", "192.168.1.40"), ("LOG_LEVEL", "loud")]).unwrap_err();
+    let error = parse(&[("LOG_LEVEL", "loud")]).unwrap_err();
     assert!(error.contains("LOG_LEVEL"), "{error}");
 }
 
 #[test]
 fn empty_values_count_as_missing() {
-    let config = parse(&[("BLUOS_HOST", "192.168.1.40"), ("HTTP_PORT", "")]).unwrap();
+    let config = parse(&[("BLUOS_HOST", ""), ("HTTP_PORT", "")]).unwrap();
     assert_eq!(config.http_port, 8080);
+    assert_eq!(config.seed.set, Vec::<&str>::new());
+}
+
+mod seed {
+    use std::time::Duration;
+
+    use super::*;
+
+    #[test]
+    fn an_existing_install() {
+        let config = parse(&[
+            ("BLUOS_HOST", "192.168.1.40"),
+            ("DISPLAY_GRACE_MINUTES", "5"),
+            ("INPUT_DISPLAY_MINUTES", "80"),
+        ])
+        .unwrap();
+        let settings = &config.seed.settings;
+        assert_eq!(
+            settings.player(),
+            Some(&PlayerAddress::new("192.168.1.40", 11000).unwrap())
+        );
+        assert_eq!(settings.grace(), Duration::from_mins(5));
+        assert_eq!(settings.input_limit(), Duration::from_mins(80));
+        assert_eq!(config.seed.warnings, Vec::<String>::new());
+        assert_eq!(
+            config.seed.set,
+            [
+                "BLUOS_HOST",
+                "DISPLAY_GRACE_MINUTES",
+                "INPUT_DISPLAY_MINUTES"
+            ]
+        );
+    }
+
+    #[test]
+    fn player_port() {
+        let config = parse(&[("BLUOS_HOST", "player.local"), ("BLUOS_PORT", "11001")]).unwrap();
+        assert_eq!(
+            config.seed.settings.player(),
+            Some(&PlayerAddress::new("player.local", 11001).unwrap())
+        );
+    }
+
+    #[test]
+    fn invalid_port_keeps_the_player() {
+        let config = parse(&[("BLUOS_HOST", "192.168.1.40"), ("BLUOS_PORT", "abc")]).unwrap();
+        assert_eq!(config.seed.settings.player().unwrap().port(), 11000);
+        assert_eq!(config.seed.warnings.len(), 1);
+        assert!(config.seed.warnings[0].starts_with("BLUOS_PORT"));
+    }
+
+    /// Spec: "Invalid value at import".
+    #[test]
+    fn invalid_minutes_use_the_default() {
+        for (key, value) in [
+            ("DISPLAY_GRACE_MINUTES", "abc"),
+            ("DISPLAY_GRACE_MINUTES", "1441"),
+            ("DISPLAY_GRACE_MINUTES", "-1"),
+            ("INPUT_DISPLAY_MINUTES", "2.5"),
+        ] {
+            let config = parse(&[(key, value)]).unwrap();
+            assert_eq!(config.seed.settings, jukelight_domain::Settings::default());
+            assert_eq!(config.seed.warnings.len(), 1, "{key}={value}");
+            assert!(config.seed.warnings[0].starts_with(key), "{key}={value}");
+            assert!(
+                !config.seed.warnings[0].contains(value),
+                "no value in the warning"
+            );
+        }
+    }
+
+    /// Found in review (#64).
+    #[test]
+    fn invalid_port_without_a_host() {
+        let config = parse(&[("BLUOS_PORT", "abc")]).unwrap();
+        assert_eq!(config.seed.settings.player(), None);
+        assert_eq!(config.seed.warnings.len(), 1);
+        assert!(config.seed.warnings[0].starts_with("BLUOS_PORT"));
+    }
+
+    /// Found in review (#64): no reported speaker name in the log.
+    #[test]
+    fn warnings_name_no_speaker() {
+        let config = parse(&[("SPEAKER_NAMES", r#"{"Example Portable Speaker": ""}"#)]).unwrap();
+        assert_eq!(config.seed.warnings.len(), 1);
+        assert!(
+            !config.seed.warnings[0].contains("Example"),
+            "{}",
+            config.seed.warnings[0]
+        );
+    }
+
+    #[test]
+    fn invalid_host() {
+        let config = parse(&[("BLUOS_HOST", "http://192.168.1.40/")]).unwrap();
+        assert_eq!(config.seed.settings.player(), None);
+        assert!(config.seed.warnings[0].starts_with("BLUOS_HOST"));
+    }
 }
 
 mod music_assistant {
@@ -187,81 +258,6 @@ mod music_assistant {
     }
 }
 
-mod display_grace_period {
-    use std::time::Duration;
-
-    use super::*;
-
-    #[test]
-    fn ten_minutes_by_default() {
-        let config = parse(&[("BLUOS_HOST", "192.168.1.40")]).unwrap();
-        assert_eq!(config.display_grace, Duration::from_secs(600));
-    }
-
-    #[test]
-    fn whole_minutes_from_0_to_1440() {
-        for (value, minutes) in [("0", 0), ("3", 3), ("1440", 1440)] {
-            let config = parse(&[
-                ("BLUOS_HOST", "192.168.1.40"),
-                ("DISPLAY_GRACE_MINUTES", value),
-            ])
-            .unwrap();
-            assert_eq!(config.display_grace, Duration::from_secs(minutes * 60));
-        }
-    }
-
-    #[test]
-    fn invalid_values_name_the_variable() {
-        for value in ["1441", "-1", "2.5", "ten"] {
-            let error = parse(&[
-                ("BLUOS_HOST", "192.168.1.40"),
-                ("DISPLAY_GRACE_MINUTES", value),
-            ])
-            .unwrap_err();
-            assert!(error.contains("DISPLAY_GRACE_MINUTES"), "{error}");
-        }
-    }
-}
-
-mod input_display_time {
-    use std::time::Duration;
-
-    use super::*;
-
-    #[test]
-    fn ninety_minutes_by_default() {
-        let config = parse(&[("BLUOS_HOST", "192.168.1.40")]).unwrap();
-        assert_eq!(config.input_display_limit, Duration::from_mins(90));
-    }
-
-    #[test]
-    fn whole_minutes_from_0_to_1440() {
-        for (value, minutes) in [("0", 0), ("80", 80), ("1440", 1440)] {
-            let config = parse(&[
-                ("BLUOS_HOST", "192.168.1.40"),
-                ("INPUT_DISPLAY_MINUTES", value),
-            ])
-            .unwrap();
-            assert_eq!(
-                config.input_display_limit,
-                Duration::from_secs(minutes * 60)
-            );
-        }
-    }
-
-    #[test]
-    fn invalid_values_name_the_variable() {
-        for value in ["1441", "-5", "1.5", "ninety"] {
-            let error = parse(&[
-                ("BLUOS_HOST", "192.168.1.40"),
-                ("INPUT_DISPLAY_MINUTES", value),
-            ])
-            .unwrap_err();
-            assert!(error.contains("INPUT_DISPLAY_MINUTES"), "{error}");
-        }
-    }
-}
-
 // Spec: session-arbitration, "Your names for speakers".
 mod speaker_names {
     use jukelight::config::Config;
@@ -287,13 +283,15 @@ mod speaker_names {
         ]);
         assert_eq!(
             config
-                .speaker_names
+                .seed
+                .settings
+                .speaker_names()
                 .get("Example Portable Speaker")
                 .map(String::as_str),
             Some("Kitchen")
         );
         assert_eq!(
-            config.player_output_name.as_deref(),
+            config.seed.settings.output_speaker(),
             Some("Example Speaker")
         );
     }
@@ -301,8 +299,8 @@ mod speaker_names {
     #[test]
     fn nothing_set() {
         let config = config(&[]);
-        assert!(config.speaker_names.is_empty());
-        assert_eq!(config.player_output_name, None);
+        assert!(config.seed.settings.speaker_names().is_empty());
+        assert_eq!(config.seed.settings.output_speaker(), None);
     }
 
     #[test]
@@ -310,9 +308,9 @@ mod speaker_names {
         // Start-up logs a warning; the kiosk keeps the reported names.
         for value in ["[1, 2]", r#"{"a": 3}"#, "not json"] {
             let config = config(&[("SPEAKER_NAMES", value)]);
-            assert!(config.speaker_names.is_empty(), "{value}");
-            assert_eq!(config.warnings.len(), 1, "{value}");
-            assert!(config.warnings[0].starts_with("SPEAKER_NAMES"));
+            assert!(config.seed.settings.speaker_names().is_empty(), "{value}");
+            assert_eq!(config.seed.warnings.len(), 1, "{value}");
+            assert!(config.seed.warnings[0].starts_with("SPEAKER_NAMES"));
         }
     }
 }

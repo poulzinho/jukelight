@@ -1,0 +1,87 @@
+use std::collections::BTreeMap;
+
+use jukelight_application::{SettingsRepository, StorageError};
+use jukelight_domain::{Settings, SettingsChange};
+use rusqlite::{OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+
+use crate::{Database, storage};
+
+/// The version of the stored document's shape.
+const DOCUMENT_VERSION: u32 = 1;
+
+/// The stored shape of the settings. Loading checks it through the domain,
+/// so a damaged document is an error, never invalid settings.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Document {
+    player: Option<Player>,
+    grace_minutes: u64,
+    input_limit_minutes: u64,
+    speaker_names: BTreeMap<String, String>,
+    output_speaker: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Player {
+    host: String,
+    port: u16,
+}
+
+impl SettingsRepository for Database {
+    fn load(&self) -> Result<Option<Settings>, StorageError> {
+        let row: Option<(u32, String)> = self
+            .connection()
+            .query_row(
+                "SELECT version, document FROM settings WHERE id = 1",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+            .map_err(storage)?;
+        let Some((version, document)) = row else {
+            return Ok(None);
+        };
+        if version != DOCUMENT_VERSION {
+            return Err(StorageError(format!(
+                "the stored settings have version {version}; this Jukelight reads version {DOCUMENT_VERSION}"
+            )));
+        }
+        let document: Document = serde_json::from_str(&document)
+            .map_err(|error| StorageError(format!("the stored settings are damaged: {error}")))?;
+        Settings::default()
+            .change(SettingsChange {
+                player: Some(document.player.map(|player| (player.host, player.port))),
+                grace_minutes: Some(document.grace_minutes),
+                input_limit_minutes: Some(document.input_limit_minutes),
+                speaker_names: Some(document.speaker_names),
+                output_speaker: Some(document.output_speaker),
+            })
+            .map(Some)
+            // The reasons name no value, so the error may be logged.
+            .map_err(|refused| StorageError(format!("the stored settings are invalid: {refused}")))
+    }
+
+    fn save(&self, settings: &Settings) -> Result<(), StorageError> {
+        let document = Document {
+            player: settings.player().map(|player| Player {
+                host: player.host().to_owned(),
+                port: player.port(),
+            }),
+            grace_minutes: settings.grace().as_secs() / 60,
+            input_limit_minutes: settings.input_limit().as_secs() / 60,
+            speaker_names: settings.speaker_names().clone(),
+            output_speaker: settings.output_speaker().map(str::to_owned),
+        };
+        let json = serde_json::to_string(&document).map_err(storage)?;
+        self.connection()
+            .execute(
+                "INSERT INTO settings (id, version, document) VALUES (1, ?1, ?2) \
+                 ON CONFLICT (id) DO UPDATE SET version = excluded.version, document = excluded.document",
+                params![DOCUMENT_VERSION, json],
+            )
+            .map_err(storage)?;
+        Ok(())
+    }
+}

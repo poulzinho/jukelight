@@ -42,22 +42,50 @@ impl DisplayController {
     }
 
     /// Follows `players` (published snapshots) until the channel closes.
-    pub async fn run(self, mut players: watch::Receiver<PlayerSnapshot>) {
+    pub async fn run(self, players: watch::Receiver<PlayerSnapshot>) {
+        let (_policies, policies) = watch::channel(self.policy);
+        self.run_with(players, policies).await;
+    }
+
+    /// Follows `players` and a changing policy until `players` closes. A new
+    /// policy applies at once, counting from when the player became
+    /// inactive; it never switches a display that went off back on, and
+    /// when setup ends the grace period counts from that moment.
+    pub async fn run_with(
+        mut self,
+        mut players: watch::Receiver<PlayerSnapshot>,
+        mut policies: watch::Receiver<DisplayPolicy>,
+    ) {
+        self.policy = *policies.borrow_and_update();
+        let mut policies_open = true;
         let mut inactive_since = Some(Instant::now());
+        // When setup ended: inactivity counts from then at the earliest,
+        // until the player plays.
+        let mut setup_ended: Option<Instant> = None;
         loop {
             let player = players.borrow_and_update().clone();
             let now = self.clock.now();
             let active = self.policy.is_active(&player, now);
             inactive_since = if active {
+                setup_ended = None;
                 None
             } else {
                 // An input past its limit became inactive when the limit
                 // passed, which may be before this snapshot arrived.
                 let became = self.became_inactive(&player, now);
-                Some(inactive_since.map_or(became, |since| since.min(became)))
+                let since = inactive_since.map_or(became, |since| since.min(became));
+                Some(setup_ended.map_or(since, |ended| since.max(ended)))
             };
             let inactive_for = inactive_since.map(|since| since.elapsed());
-            let decision = self.policy.decide(inactive_for);
+            let mut decision = self.policy.decide(inactive_for);
+            // Off stays off until the player plays: a longer grace period
+            // doesn't wake the screen.
+            if *self.power.borrow() == DisplayPower::Off
+                && !active
+                && !self.policy.is_waiting_for_setup()
+            {
+                decision = DisplayPower::Off;
+            }
             self.power.send_if_modified(|current| {
                 let changed = *current != decision;
                 *current = decision;
@@ -81,6 +109,20 @@ impl DisplayController {
             let wait = grace_ends.into_iter().chain(input_ends).min();
             tokio::select! {
                 changed = players.changed() => if changed.is_err() { return },
+                changed = policies.changed(), if policies_open => match changed {
+                    Ok(()) => {
+                        let next = *policies.borrow_and_update();
+                        // Setup ended: the grace period counts from now,
+                        // as at a start.
+                        if self.policy.is_waiting_for_setup() && !next.is_waiting_for_setup() {
+                            let now = Instant::now();
+                            setup_ended = Some(now);
+                            inactive_since = inactive_since.map(|_| now);
+                        }
+                        self.policy = next;
+                    }
+                    Err(_) => policies_open = false,
+                },
                 () = sleep(wait) => {}
             }
         }

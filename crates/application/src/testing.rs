@@ -4,14 +4,14 @@
 pub mod contract;
 
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use futures::stream::BoxStream;
 use futures::{StreamExt, stream};
-use jukelight_domain::{Brand, Content, DeviceSnapshot, Origin, Timestamp};
+use jukelight_domain::{Brand, Content, DeviceSnapshot, Origin, Settings, Timestamp};
 use tokio::sync::{mpsc, watch};
 
-use crate::{Clock, DeviceMonitor, SessionProvider};
+use crate::{Clock, DeviceMonitor, SessionProvider, SettingsRepository, StorageError};
 
 /// A provider whose claim and content are set by the test. Setting the
 /// content publishes an update; the device reports it follows are recorded.
@@ -22,6 +22,7 @@ pub struct FakeProvider {
     content: Mutex<Option<Content>>,
     followed: Mutex<Vec<DeviceSnapshot>>,
     updates: watch::Sender<()>,
+    resets: AtomicU64,
 }
 
 impl FakeProvider {
@@ -33,6 +34,7 @@ impl FakeProvider {
             content: Mutex::new(content),
             followed: Mutex::new(Vec::new()),
             updates: watch::channel(()).0,
+            resets: AtomicU64::new(0),
         }
     }
 
@@ -44,6 +46,7 @@ impl FakeProvider {
             content: Mutex::new(None),
             followed: Mutex::new(Vec::new()),
             updates: watch::channel(()).0,
+            resets: AtomicU64::new(0),
         }
     }
 
@@ -61,6 +64,11 @@ impl FakeProvider {
     }
 
     /// The device reports this provider was told about, oldest first.
+    /// How often the provider was told to forget its player.
+    pub fn resets(&self) -> u64 {
+        self.resets.load(Ordering::Relaxed)
+    }
+
     pub fn followed(&self) -> Vec<DeviceSnapshot> {
         lock(&self.followed).clone()
     }
@@ -96,6 +104,10 @@ impl SessionProvider for FakeProvider {
 
     fn content(&self) -> Option<Content> {
         lock(&self.content).clone()
+    }
+
+    fn reset(&self) {
+        self.resets.fetch_add(1, Ordering::Relaxed);
     }
 
     fn follow(&self, device: &DeviceSnapshot) {
@@ -158,5 +170,33 @@ impl FixedClock {
 impl Clock for FixedClock {
     fn now(&self) -> Timestamp {
         Timestamp::from_millis(self.0.load(Ordering::SeqCst))
+    }
+}
+
+/// Settings kept in memory; saves can be made to fail.
+#[derive(Default)]
+pub struct InMemorySettings {
+    stored: Mutex<Option<Settings>>,
+    fail_saves: AtomicBool,
+}
+
+impl InMemorySettings {
+    /// Makes every save fail (or succeed again), as a full disk would.
+    pub fn fail_saves(&self, fail: bool) {
+        self.fail_saves.store(fail, Ordering::Relaxed);
+    }
+}
+
+impl SettingsRepository for InMemorySettings {
+    fn load(&self) -> Result<Option<Settings>, StorageError> {
+        Ok(lock(&self.stored).clone())
+    }
+
+    fn save(&self, settings: &Settings) -> Result<(), StorageError> {
+        if self.fail_saves.load(Ordering::Relaxed) {
+            return Err(StorageError("the disk is full".into()));
+        }
+        *lock(&self.stored) = Some(settings.clone());
+        Ok(())
     }
 }
