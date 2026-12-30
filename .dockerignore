@@ -12,6 +12,9 @@ local
 web/kiosk/dist
 web/kiosk/test-results
 web/kiosk/playwright-report
+web/admin/dist
+web/admin/test-results
+web/admin/playwright-report
 **/fixtures/raw
 openspec
 docs

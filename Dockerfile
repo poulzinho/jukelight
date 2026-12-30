@@ -1,4 +1,4 @@
-# Jukelight: one image with the backend and the embedded kiosk.
+# Jukelight: one image with the backend, the embedded kiosk and admin app.
 # Build with `docker compose up --build` (see README).
 
 # 1. Kiosk (React) -----------------------------------------------------------
@@ -7,6 +7,14 @@ WORKDIR /src/web/kiosk
 COPY web/kiosk/package.json web/kiosk/package-lock.json ./
 RUN npm ci
 COPY web/kiosk/ ./
+RUN npm run build
+
+# 1b. Admin app (React) -----------------------------------------------------
+FROM node:24-slim AS admin
+WORKDIR /src/web/admin
+COPY web/admin/package.json web/admin/package-lock.json ./
+RUN npm ci
+COPY web/admin/ ./
 RUN npm run build
 
 # 2. Rust dependencies, cached separately from Jukelight's own code ----------
@@ -30,6 +38,7 @@ RUN cargo chef cook --release --recipe-path recipe.json
 COPY Cargo.toml Cargo.lock ./
 COPY crates/ crates/
 COPY --from=kiosk /src/web/kiosk/dist web/kiosk/dist
+COPY --from=admin /src/web/admin/dist web/admin/dist
 RUN cargo build --release --bin jukelight
 
 # 3. Runtime -----------------------------------------------------------------

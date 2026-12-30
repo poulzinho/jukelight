@@ -54,7 +54,7 @@ context: |
     `feat(kiosk): DEV-1 show the pause symbol over the artwork`.
     Types: feat, fix, test, refactor, docs, build, ci, chore.
     Scopes: domain, application, bluos, music-assistant, fake, artwork,
-    api, app, kiosk, host, docker, ci, openspec, docs.
+    api, app, kiosk, admin, host, docker, ci, openspec, docs.
   - Pull requests are reviewed by CodeRabbit. It reviews each pull request
     and each new push by itself; ask with `@coderabbitai review` only when
     it doesn't. Its findings are handled like any review: a task in the

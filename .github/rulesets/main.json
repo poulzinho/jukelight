@@ -37,7 +37,7 @@
         "do_not_enforce_on_create": false,
         "required_status_checks": [
           { "context": "Rust (fmt, clippy, tests, deny)", "integration_id": 15368 },
-          { "context": "Kiosk (lint, typecheck, tests)", "integration_id": 15368 },
+          { "context": "Web apps (lint, typecheck, tests)", "integration_id": 15368 },
           { "context": "Shell (shellcheck)", "integration_id": 15368 },
           { "context": "End to end (screenshots, landscape and portrait)", "integration_id": 15368 },
           { "context": "Docker image (build only)", "integration_id": 15368 }

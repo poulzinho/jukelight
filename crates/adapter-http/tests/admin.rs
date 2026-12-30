@@ -723,3 +723,58 @@ mod admin_api {
         assert_eq!(invalid.body["errors"][0]["field"], "player.host");
     }
 }
+
+/// Spec: published-api, "Admin app files".
+mod admin_app_files {
+    use super::*;
+
+    async fn page(path: &str) -> (StatusCode, String, Option<String>, Option<String>) {
+        let response = fixture()
+            .api
+            .layer(MockConnectInfo(PHONE))
+            .oneshot(Request::get(path).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let status = response.status();
+        let header = |name| {
+            response
+                .headers()
+                .get(name)
+                .map(|value: &header::HeaderValue| value.to_str().unwrap().to_owned())
+        };
+        let content_type = header(header::CONTENT_TYPE);
+        let cache = header(header::CACHE_CONTROL);
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        (
+            status,
+            String::from_utf8_lossy(&body).into_owned(),
+            content_type,
+            cache,
+        )
+    }
+
+    #[tokio::test]
+    async fn open_the_admin_app() {
+        for path in ["/admin", "/admin/"] {
+            let (status, body, content_type, cache) = page(path).await;
+            assert_eq!(status, StatusCode::OK, "{path}");
+            assert!(content_type.unwrap().starts_with("text/html"));
+            assert!(body.contains("<html"), "{path}");
+            assert!(body.contains("admin"), "the admin app's page: {path}");
+            assert_eq!(cache.as_deref(), Some("no-cache"));
+        }
+    }
+
+    #[tokio::test]
+    async fn reload_a_page_of_the_app() {
+        let (status, body, _, _) = page("/admin/settings").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, page("/admin").await.1);
+    }
+
+    #[tokio::test]
+    async fn a_missing_asset_is_not_the_page() {
+        let (status, _, _, _) = page("/admin/assets/missing-0123.js").await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+}

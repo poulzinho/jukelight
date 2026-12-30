@@ -1,0 +1,21 @@
+@import 'tailwindcss';
+@import '@fontsource-variable/figtree';
+
+/*
+ * People read the admin app at arm's length, so its sizes use rem. The
+ * kiosk, read from across the room, uses vmin. Both share the colours.
+ */
+@theme {
+  --font-sans: 'Figtree Variable', ui-sans-serif, system-ui, sans-serif;
+  --color-page: #0e0f12;
+  --color-panel: #17191e;
+  --color-line: #2a2d35;
+  --color-muted: #a3a8b4;
+  --color-accent: #8fb8ff;
+  --color-danger: #ff8f8f;
+  --color-success: #8fe3b0;
+}
+
+body {
+  @apply bg-page font-sans text-white antialiased;
+}
