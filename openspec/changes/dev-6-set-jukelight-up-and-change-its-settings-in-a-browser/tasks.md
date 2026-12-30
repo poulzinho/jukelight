@@ -26,7 +26,7 @@
 - [x] 1.25 CodeRabbit on #64, after 1.18: a poll for the old player could still remember its answer or group after the reset; count resets, and let a poll remember only while the count is the one it started with (tests hold an old poll across a reset, in each request)
 - [x] 1.26 CodeRabbit on #64, after 1.20: `yield_now` doesn't guarantee the monitor ran; use paused time, which moves only once every task is idle, as the readiness signal
 - [x] 1.27 CodeRabbit on #64, after 1.25: a reset could still fall between a poll reading its player and its count, or between its last check and publishing; make the reset count a lock, under which `reset` counts and clears, and a poll takes its player and count, remembers, and checks and publishes (stress test: resets at many points of a poll)
-- [ ] 1.9 Verify the layer: `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `cargo deny check`, kiosk lint, typecheck and tests; open the pull request and verify CI is green
+- [x] 1.9 Verify the layer: `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `cargo deny check`, kiosk lint, typecheck and tests; open the pull request and verify CI is green
 
 ## 2. Admin accounts and the admin API (stack layer 2, DEV-72: application, SQLite adapter, BluOS adapter, HTTP, app)
 
