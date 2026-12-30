@@ -1,5 +1,5 @@
-//! Behaviour every `DeviceMonitor`, every `SessionProvider` and every
-//! `SettingsRepository` must show.
+//! Behaviour every `DeviceMonitor`, `SessionProvider`, `SettingsRepository`
+//! and `AdminRepository` must show.
 //!
 //! Each adapter runs [`device_monitor_contract`] or
 //! [`session_provider_contract`] with a harness that controls the system
@@ -14,9 +14,12 @@ use futures::StreamExt;
 use futures::stream::BoxStream;
 use std::collections::BTreeMap;
 
-use jukelight_domain::{Content, DeviceSnapshot, Settings, SettingsChange};
+use jukelight_domain::{Content, DeviceSnapshot, Settings, SettingsChange, Timestamp};
 
-use crate::{DeviceMonitor, SessionProvider, SettingsRepository};
+use crate::{
+    AdminAccount, AdminRepository, AdminSession, DeviceMonitor, NewSession, SessionProvider,
+    SettingsRepository,
+};
 
 /// How long the contract waits for an expected snapshot.
 const WAIT: Duration = Duration::from_secs(5);
@@ -224,5 +227,161 @@ pub fn settings_repository_contract(repository: &dyn SettingsRepository) {
         repository.load().expect("load the cleared settings"),
         Some(cleared),
         "a save replaces the stored settings, cleared ones included"
+    );
+}
+
+/// Runs the admin repository contract on an empty repository and panics
+/// with a description of the first broken rule.
+pub fn admin_repository_contract(repository: &dyn AdminRepository) {
+    let account = AdminAccount {
+        id: "account-1".into(),
+        username: "admin".into(),
+        password_hash: "$argon2id$v=19$m=19456,t=2,p=1$example$example".into(),
+    };
+    let expires = Timestamp::from_millis(2_000_000_000_000);
+    let session = |hash: &str| NewSession {
+        token_hash: hash.into(),
+        expires_at: expires,
+    };
+    let of_admin = |username: &str| {
+        Some(AdminSession {
+            username: username.into(),
+            expires_at: expires,
+        })
+    };
+
+    // 1. No admin at first; the first one is created with its first session.
+    assert_eq!(
+        repository.admin().expect("read the admin"),
+        None,
+        "no admin at first"
+    );
+    assert!(
+        repository
+            .create_admin(&account, &session("hash-first"))
+            .expect("create the admin"),
+        "the first admin is created"
+    );
+    assert_eq!(
+        repository.admin().expect("read the admin"),
+        Some(account.clone()),
+        "the admin reads back as created"
+    );
+    assert_eq!(
+        repository.session("hash-first").expect("read"),
+        of_admin("admin"),
+        "the first session is stored with the admin"
+    );
+
+    // 2. A second admin is refused, with its session, and the first stays.
+    let other = AdminAccount {
+        id: "account-2".into(),
+        username: "other".into(),
+        password_hash: "other-hash".into(),
+    };
+    assert!(
+        !repository
+            .create_admin(&other, &session("hash-other"))
+            .expect("try a second admin"),
+        "a second admin is refused"
+    );
+    assert_eq!(
+        repository.admin().expect("read the admin"),
+        Some(account.clone())
+    );
+    assert_eq!(
+        repository.session("hash-other").expect("read"),
+        None,
+        "a refused admin's session isn't stored"
+    );
+
+    // 3. Sessions by hash, with their expiry; removed one by one.
+    assert!(
+        repository
+            .add_session(&account.id, &session("hash-a"))
+            .expect("add a session")
+    );
+    assert!(
+        repository
+            .add_session(&account.id, &session("hash-b"))
+            .expect("add another session")
+    );
+    assert_eq!(
+        repository.session("hash-a").expect("read"),
+        of_admin("admin")
+    );
+    assert_eq!(repository.session("unknown").expect("read"), None);
+    repository
+        .remove_session("hash-a")
+        .expect("remove a session");
+    assert_eq!(repository.session("hash-a").expect("read"), None, "removed");
+    assert_eq!(
+        repository.session("hash-b").expect("read"),
+        of_admin("admin"),
+        "others stay"
+    );
+
+    sessions_follow_their_admin(repository, &account, &other);
+}
+
+/// Steps 4 to 6 of the admin contract, after the admin `account` was
+/// created and `other` refused.
+fn sessions_follow_their_admin(
+    repository: &dyn AdminRepository,
+    account: &AdminAccount,
+    other: &AdminAccount,
+) {
+    let expires = Timestamp::from_millis(2_000_000_000_000);
+    let session = |hash: &str| NewSession {
+        token_hash: hash.into(),
+        expires_at: expires,
+    };
+    let of_admin = |username: &str| {
+        Some(AdminSession {
+            username: username.into(),
+            expires_at: expires,
+        })
+    };
+
+    // 4. Only the current admin's sessions are stored.
+    assert!(
+        !repository
+            .add_session(&other.id, &session("hash-stranger"))
+            .expect("add a session for another admin"),
+        "a session for an admin that doesn't exist is refused"
+    );
+    assert_eq!(repository.session("hash-stranger").expect("read"), None);
+
+    // 5. Removing the admin ends every session; a new admin can follow.
+    repository.remove_admin().expect("remove the admin");
+    assert_eq!(
+        repository.admin().expect("read the admin"),
+        None,
+        "admin removed"
+    );
+    assert_eq!(
+        repository.session("hash-b").expect("read"),
+        None,
+        "sessions end"
+    );
+    assert!(
+        repository
+            .create_admin(other, &session("hash-other"))
+            .expect("create again"),
+        "setup opens again"
+    );
+
+    // 6. A session the removed admin's login stores late never works for
+    //    the new admin.
+    assert!(
+        !repository
+            .add_session(&account.id, &session("hash-late"))
+            .expect("add a late session"),
+        "a removed admin's session is refused"
+    );
+    assert_eq!(repository.session("hash-late").expect("read"), None);
+    assert_eq!(
+        repository.session("hash-other").expect("read"),
+        of_admin("other")
     );
 }

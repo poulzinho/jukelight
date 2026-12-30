@@ -10,8 +10,8 @@ import from the environment, and how changes apply while Jukelight runs.
 Jukelight SHALL store these settings in its data folder, so they survive
 restarts:
 
-- the player's address (host name or IP address) and port (default
-  11000), or no player;
+- the player's address (a host name of letters, digits, `.`, `-` and
+  `_`, or an IP address) and port (default 11000), or no player;
 - the grace period, in whole minutes from 0 to 1440 (default 10);
 - the audio input limit, in whole minutes from 0 to 1440 (default 90);
 - your names for speakers, by the name Music Assistant shows (at most 50,

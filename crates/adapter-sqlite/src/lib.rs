@@ -1,7 +1,8 @@
-//! SQLite adapter: keeps Jukelight's settings in one database file in the
-//! data folder. Migrations are numbered SQL scripts, applied in order, with
+//! SQLite adapter: keeps Jukelight's settings, the admin account and its
+//! sessions in one database file in the data folder. Migrations are numbered SQL scripts, applied in order, with
 //! SQLite's `user_version` as the schema version.
 
+mod admin;
 mod settings;
 
 use std::path::{Path, PathBuf};
@@ -14,7 +15,10 @@ use rusqlite::Connection;
 pub const DATABASE_FILE: &str = "jukelight.db";
 
 /// Each migration in order; the schema version is the number applied.
-const MIGRATIONS: &[&str] = &[include_str!("migrations/0001_settings.sql")];
+const MIGRATIONS: &[&str] = &[
+    include_str!("migrations/0001_settings.sql"),
+    include_str!("migrations/0002_admin.sql"),
+];
 
 /// Jukelight's database. One connection, used by one call at a time: a
 /// handful of queries per admin action needs no pool.

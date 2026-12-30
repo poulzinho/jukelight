@@ -8,9 +8,11 @@ use jukelight_application::{SettingsService, StorageError};
 
 use crate::config::{Config, SEED_VARIABLES};
 
-/// The settings service and what to log about opening it.
+/// The settings service, the database behind it, and what to log about
+/// opening it.
 pub struct Opened {
     pub service: SettingsService,
+    pub database: Arc<Database>,
     pub messages: Vec<Message>,
 }
 
@@ -35,7 +37,7 @@ pub enum SettingsError {
 pub fn open(config: &Config) -> Result<Opened, SettingsError> {
     let database = Arc::new(Database::open(&config.data_dir)?);
     let seed = config.seed.settings.clone();
-    let opened = SettingsService::open(database, || seed)?;
+    let opened = SettingsService::open(Arc::clone(&database) as _, || seed)?;
 
     let messages = if opened.seeded {
         let mut messages = vec![Message::Info(
@@ -66,6 +68,7 @@ pub fn open(config: &Config) -> Result<Opened, SettingsError> {
     };
     Ok(Opened {
         service: opened.service,
+        database,
         messages,
     })
 }

@@ -125,3 +125,101 @@ fn a_storage_error_names_no_speaker() {
     assert!(error.to_string().contains("invalid"), "{error}");
     assert!(!error.to_string().contains("Example"), "{error}");
 }
+
+#[test]
+fn sqlite_admin_meets_the_contract() {
+    let folder = tempfile::tempdir().unwrap();
+    jukelight_application::testing::contract::admin_repository_contract(
+        &Database::open(folder.path()).unwrap(),
+    );
+}
+
+#[test]
+fn the_admin_survives_reopening() {
+    use jukelight_application::{AdminAccount, AdminRepository, NewSession};
+    let folder = tempfile::tempdir().unwrap();
+    let account = AdminAccount {
+        id: "example-id".into(),
+        username: "admin".into(),
+        password_hash: "example-hash".into(),
+    };
+    let session = NewSession {
+        token_hash: "example-session-hash".into(),
+        expires_at: jukelight_domain::Timestamp::from_millis(u64::MAX / 2),
+    };
+    Database::open(folder.path())
+        .unwrap()
+        .create_admin(&account, &session)
+        .unwrap();
+    let reopened = Database::open(folder.path()).unwrap();
+    assert_eq!(reopened.admin().unwrap(), Some(account));
+    assert!(reopened.session("example-session-hash").unwrap().is_some());
+}
+
+/// Spec: administration, "Create the admin" ("Password at rest").
+#[test]
+fn password_at_rest() {
+    use std::sync::Arc;
+
+    use jukelight_application::testing::FixedClock;
+    use jukelight_application::{AdminService, NewAdmin};
+
+    // Made at run time: a test password is never written in the code.
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes).unwrap();
+    let password: String = bytes
+        .iter()
+        .map(|byte| char::from(b'a' + byte % 26))
+        .collect();
+    let folder = tempfile::tempdir().unwrap();
+    let database = Arc::new(Database::open(folder.path()).unwrap());
+    let (_settings, receiver) = tokio::sync::watch::channel(Settings::default());
+    let service = AdminService::new(database, receiver, false, Arc::new(FixedClock::at(0)));
+    let code = service.setup(true).unwrap().code.unwrap();
+    service
+        .create_admin(
+            std::net::Ipv4Addr::LOCALHOST.into(),
+            &NewAdmin {
+                username: "admin".into(),
+                password: password.clone(),
+                code: Some(code),
+            },
+        )
+        .unwrap();
+    drop(service);
+
+    for entry in std::fs::read_dir(folder.path()).unwrap() {
+        let bytes = std::fs::read(entry.unwrap().path()).unwrap();
+        assert!(
+            !bytes.windows(16).any(|w| w == password.as_bytes()),
+            "the password is in a file of the data folder"
+        );
+    }
+}
+
+/// Found in review (#65): sessions are read through the admin, so check
+/// the table itself after removing the admin.
+#[test]
+fn removing_the_admin_deletes_the_session_rows() {
+    use jukelight_application::{AdminAccount, AdminRepository, NewSession};
+    let folder = tempfile::tempdir().unwrap();
+    let database = Database::open(folder.path()).unwrap();
+    let session = NewSession {
+        token_hash: "example-session-hash".into(),
+        expires_at: jukelight_domain::Timestamp::from_millis(u64::MAX / 2),
+    };
+    let account = AdminAccount {
+        id: "example-id".into(),
+        username: "admin".into(),
+        password_hash: "example-hash".into(),
+    };
+    assert!(database.create_admin(&account, &session).unwrap());
+    database.remove_admin().unwrap();
+    drop(database);
+
+    let connection = rusqlite::Connection::open(folder.path().join(DATABASE_FILE)).unwrap();
+    let rows: i64 = connection
+        .query_row("SELECT COUNT(*) FROM sessions", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(rows, 0);
+}

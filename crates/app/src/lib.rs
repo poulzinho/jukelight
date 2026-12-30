@@ -1,20 +1,25 @@
 //! Jukelight's composition root: configuration, wiring and lifecycle.
 
+mod admin;
 pub mod config;
 pub mod settings;
 mod supervisor;
 
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
 use jukelight_adapter_artwork::{ArtworkProxy, LogoFolder};
+use jukelight_adapter_bluos::{BluosProbe, MdnsDiscovery};
 use jukelight_adapter_fake::FakeDevice;
-use jukelight_adapter_http::{HttpConfig, router_with_shutdown};
+use jukelight_adapter_http::{AdminApi, HttpConfig, admin_router, router_with_shutdown};
 use jukelight_adapter_music_assistant::{MusicAssistantProvider, UrlError};
 use jukelight_application::{
-    Clock, DeviceMonitor, DisplayController, PlayerMonitor, SessionProvider, SystemClock,
+    AdminService, Clock, DeviceMonitor, DisplayController, PlayerMonitor, SessionProvider,
+    SystemClock,
 };
 
+pub use crate::admin::{admin_addresses, local_admin_addresses, reset_admin};
 use crate::config::Config;
 pub use crate::supervisor::{Supervised, supervise};
 
@@ -61,7 +66,14 @@ pub async fn run(config: Config) -> Result<(), RunError> {
         providers.push(Arc::new(provider));
     }
 
-    let supervised = supervise(settings.service.subscribe(), fake, Arc::clone(&clock));
+    let settings_service = Arc::new(settings.service);
+    let admin = Arc::new(AdminService::new(
+        settings.database,
+        settings_service.subscribe(),
+        fake.is_some(),
+        Arc::clone(&clock),
+    ));
+    let supervised = supervise(settings_service.subscribe(), fake, Arc::clone(&clock));
     let monitor = PlayerMonitor::new(providers);
     let player = monitor.handle();
     let display = DisplayController::new(*supervised.policies.borrow(), Arc::clone(&clock));
@@ -81,17 +93,29 @@ pub async fn run(config: Config) -> Result<(), RunError> {
         )),
         &HttpConfig::default(),
         shutdown,
-    );
+    )
+    .merge(admin_router(AdminApi {
+        admin,
+        settings: settings_service,
+        discovery: Arc::new(MdnsDiscovery),
+        probe: Arc::new(BluosProbe::new()),
+        addresses: local_admin_addresses(config.http_port),
+        discovery_wait: Duration::from_secs(5),
+    }));
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", config.http_port)).await?;
     tracing::info!(port = config.http_port, "serving the kiosk and API");
-    axum::serve(listener, app)
-        .with_graceful_shutdown(async move {
-            shutdown_signal().await;
-            tracing::info!("stopping");
-            // End the kiosks' live streams; they reconnect to the next start.
-            let _ = stop.send(true);
-        })
-        .await?;
+    // With the peer's address: the setup code goes only to this machine.
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(async move {
+        shutdown_signal().await;
+        tracing::info!("stopping");
+        // End the kiosks' live streams; they reconnect to the next start.
+        let _ = stop.send(true);
+    })
+    .await?;
     tracing::info!("stopped");
     Ok(())
 }

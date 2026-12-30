@@ -1,8 +1,10 @@
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use futures::future::BoxFuture;
 use futures::stream::BoxStream;
-use jukelight_domain::{ArtworkRef, Brand, Content, DeviceSnapshot, Settings, Timestamp};
+use jukelight_domain::{
+    ArtworkRef, Brand, Content, DeviceSnapshot, PlayerAddress, Settings, Timestamp,
+};
 
 /// Follows one device and reports what it is doing.
 pub trait DeviceMonitor: Send + Sync + 'static {
@@ -139,4 +141,96 @@ pub trait SettingsRepository: Send + Sync + 'static {
 
     /// Replaces the stored settings, all at once.
     fn save(&self, settings: &Settings) -> Result<(), StorageError>;
+}
+
+/// The one admin: the username and the password's hash, never the password.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdminAccount {
+    /// Random and new for each admin, so a session started by a removed
+    /// admin never works for the next one.
+    pub id: String,
+    pub username: String,
+    /// A self-describing hash string (algorithm, parameters, salt, hash).
+    pub password_hash: String,
+}
+
+/// A session to store: the hash of its token, never the token.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewSession {
+    pub token_hash: String,
+    pub expires_at: Timestamp,
+}
+
+/// A stored session of the current admin.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdminSession {
+    pub username: String,
+    pub expires_at: Timestamp,
+}
+
+/// Where the admin account and its sessions are kept. Sessions are stored
+/// by the hash of their token, so the stored data can't be used to log in,
+/// and each belongs to the admin that started it.
+pub trait AdminRepository: Send + Sync + 'static {
+    fn admin(&self) -> Result<Option<AdminAccount>, StorageError>;
+
+    /// Stores `account` and its first session, both or neither, unless an
+    /// admin exists; `false` when one does.
+    fn create_admin(
+        &self,
+        account: &AdminAccount,
+        session: &NewSession,
+    ) -> Result<bool, StorageError>;
+
+    /// Removes the admin and every session.
+    fn remove_admin(&self) -> Result<(), StorageError>;
+
+    /// Stores a session for the admin with `account_id`; `false`, storing
+    /// nothing, when that admin no longer exists.
+    fn add_session(&self, account_id: &str, session: &NewSession) -> Result<bool, StorageError>;
+
+    /// The session, if it belongs to the current admin; `None` for an
+    /// unknown session or one of a removed admin.
+    fn session(&self, token_hash: &str) -> Result<Option<AdminSession>, StorageError>;
+
+    fn remove_session(&self, token_hash: &str) -> Result<(), StorageError>;
+}
+
+/// A player found on the network.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FoundPlayer {
+    pub name: String,
+    pub host: String,
+    pub port: u16,
+}
+
+/// Finds players on the local network.
+pub trait PlayerDiscovery: Send + Sync + 'static {
+    /// The players that announce themselves within `wait`, each once, by
+    /// name.
+    fn discover(&self, wait: Duration) -> BoxFuture<'static, Vec<FoundPlayer>>;
+}
+
+/// What a player says about itself when tested.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProbedPlayer {
+    pub name: String,
+    pub model: Option<String>,
+}
+
+/// Why testing an address failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum ProbeError {
+    #[error("nothing answers at this address")]
+    NoAnswer,
+    #[error("the answer isn't from a player")]
+    NotAPlayer,
+}
+
+/// Tests whether a player answers at an address.
+pub trait PlayerProbe: Send + Sync + 'static {
+    fn probe(
+        &self,
+        address: &PlayerAddress,
+    ) -> BoxFuture<'static, Result<ProbedPlayer, ProbeError>>;
 }

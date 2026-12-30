@@ -21,4 +21,6 @@ workspace = true
 
 [dev-dependencies]
 rusqlite = { version = "0.44.0", features = ["bundled"] }
+getrandom = "0.4.3"
 tempfile = "3.27.0"
+tokio = { version = "1.54.1", features = ["sync"] }

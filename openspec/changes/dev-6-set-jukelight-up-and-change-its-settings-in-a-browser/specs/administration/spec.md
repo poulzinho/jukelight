@@ -28,8 +28,9 @@ While no admin exists, Jukelight SHALL hold a setup code of 8 characters
 from an alphabet without look-alike characters (no 0, O, 1, I or L),
 created anew at every start. It SHALL give the code only to requests from
 the same machine (a loopback address) that carry no forwarding header
-(`Forwarded`, `X-Forwarded-For`), never log it, and drop it once the admin
-exists.
+(`Forwarded`, `X-Forwarded-For`) and are addressed to a loopback name
+(`localhost`, `127.0.0.1` or `[::1]`, with any port), never log it, and
+drop it once the admin exists.
 
 #### Scenario: The kiosk's own browser
 - **WHEN** a request from 127.0.0.1 without forwarding headers asks for the setup state while no admin exists
@@ -43,6 +44,10 @@ exists.
 - **WHEN** a request from 127.0.0.1 with `X-Forwarded-For: 192.168.1.20` asks for the setup state
 - **THEN** the answer has no setup code
 
+#### Scenario: Addressed to another name
+- **WHEN** a request from 127.0.0.1 without forwarding headers, addressed to `attacker.example:8080`, asks for the setup state
+- **THEN** the answer has no setup code
+
 #### Scenario: Restart
 - **WHEN** Jukelight restarts while no admin exists
 - **THEN** the setup code differs from the one before the restart
@@ -54,8 +59,11 @@ characters), when either the setup code matches, or the setup window is
 open. The setup window SHALL be open during the first 15 minutes after a
 start, and only while no request from the same machine has received the
 setup code since that start. Once an admin exists, creating another SHALL
-be refused. The password SHALL be stored only as a salted, slow hash,
-never in plain text, and never logged.
+be refused. The admin and the session of its first login SHALL be stored
+together or not at all, and a request from the same machine that asks for
+the code while an admin is being created SHALL be answered after it. The
+password SHALL be stored only as a salted, slow hash, never in plain text,
+and never logged.
 
 #### Scenario: With the code
 - **WHEN** no admin exists and a request sends the username "admin", a 12-character password and the current setup code
@@ -88,9 +96,11 @@ never in plain text, and never logged.
 ### Requirement: Login and sessions
 The admin SHALL log in with the username and password, and receive a
 session that lasts 30 days, held in a cookie that scripts can't read and
-that other sites can't send. Logging out SHALL end the session. After 5
-failed logins in a row from one address, Jukelight SHALL refuse logins
-from that address for 1 minute. Sessions SHALL survive a restart.
+that other sites can't send. Each session SHALL belong to the admin that
+started it and never work for another. Logging out SHALL end the session.
+After 5 failed logins in a row from one address, Jukelight SHALL refuse
+logins from that address for 1 minute, counting attempts still being
+checked. Sessions SHALL survive a restart.
 
 #### Scenario: Log in
 - **WHEN** the admin logs in with the right username and password
@@ -104,6 +114,10 @@ from that address for 1 minute. Sessions SHALL survive a restart.
 - **WHEN** an address sends 5 wrong passwords in a row, then the right one within a minute
 - **THEN** the sixth login is refused with "too many attempts; try again in a minute"
 
+#### Scenario: Attempts sent at once
+- **WHEN** an address sends 6 logins at once, 5 of them with wrong passwords
+- **THEN** at most 5 of them are checked, and the others are refused with "too many attempts; try again in a minute"
+
 #### Scenario: Log out
 - **WHEN** the admin logs out
 - **THEN** admin requests with the old session cookie are refused
@@ -115,19 +129,29 @@ from that address for 1 minute. Sessions SHALL survive a restart.
 ### Requirement: Remove the admin
 A command run inside the container (`jukelight reset-admin`) SHALL remove
 the admin account and end all sessions, so setup opens again as at a
-fresh start, with a new setup code and a new setup window. The stored
+fresh start, with a new setup code and a new setup window, whether or not
+the server has answered a setup request since it started. The stored
 settings SHALL stay.
 
 #### Scenario: Forgotten password
 - **WHEN** `jukelight reset-admin` runs while an admin exists and a player is stored
 - **THEN** the setup state becomes "needs admin", old sessions are refused, a new setup code exists, and the player stays stored
 
+#### Scenario: A login during the removal
+- **WHEN** a login has checked the old admin's password, then `jukelight reset-admin` runs and a new admin is created before the login stores its session
+- **THEN** the login is refused, and no session of the old admin works for the new one
+
 ### Requirement: Admin API
 The admin API under `/api/v1/admin/` SHALL answer only requests with a
-valid session, except for creating the admin and logging in. Requests
+valid session, except for creating the admin, logging in and logging out
+(which clears the session cookie, valid or not). Requests
 that change something SHALL be refused unless they send JSON. It SHALL
 let the admin read the settings, change them (as one change, all or
 nothing), find players on the network, and test a player's address.
+
+#### Scenario: Log out without a session
+- **WHEN** a request without a valid session sends a JSON logout
+- **THEN** the answer clears the session cookie and changes nothing else
 
 #### Scenario: Without a session
 - **WHEN** a request without a session asks for the settings

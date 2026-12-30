@@ -1,0 +1,501 @@
+//! The admin API (`/api/v1/admin/*`) and the kiosk's setup state
+//! (`/api/v1/setup`). Admin requests need a session cookie; requests that
+//! change something must send JSON, which, with `SameSite=Strict`, keeps
+//! other sites from sending them.
+
+use std::collections::BTreeMap;
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::Router;
+use axum::extract::{ConnectInfo, State};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::response::{IntoResponse, Json, Response};
+use axum::routing::{get, post};
+use jukelight_application::{
+    AdminError, AdminService, ChangeError, FoundPlayer, NewAdmin, PlayerDiscovery, PlayerProbe,
+    ProbeError, Session, SettingsService, SetupState, StorageError,
+};
+use jukelight_domain::{
+    DEFAULT_PLAYER_PORT, PlayerAddress, RefusedField, SettingField, Settings, SettingsChange,
+};
+use serde::{Deserialize, Deserializer, Serialize};
+
+const COOKIE: &str = "jukelight_session";
+/// 30 days, as long as a session.
+const COOKIE_MAX_AGE: u64 = 30 * 24 * 60 * 60;
+
+/// What the admin API needs.
+pub struct AdminApi {
+    pub admin: Arc<AdminService>,
+    pub settings: Arc<SettingsService>,
+    pub discovery: Arc<dyn PlayerDiscovery>,
+    pub probe: Arc<dyn PlayerProbe>,
+    /// The admin app's addresses, for the kiosk's "Set me up" screen.
+    pub addresses: Vec<String>,
+    /// How long a search for players listens.
+    pub discovery_wait: Duration,
+}
+
+type Api = Arc<AdminApi>;
+
+/// The admin API's routes; serve them with connection info
+/// (`into_make_service_with_connect_info`), which tells the kiosk's own
+/// browser from the rest.
+pub fn admin_router(api: AdminApi) -> Router {
+    Router::new()
+        .route("/api/v1/setup", get(setup_state))
+        .route("/api/v1/admin/setup", post(create_admin))
+        .route("/api/v1/admin/login", post(login))
+        .route("/api/v1/admin/logout", post(logout))
+        .route("/api/v1/admin/session", get(session))
+        .route(
+            "/api/v1/admin/settings",
+            get(read_settings).put(change_settings),
+        )
+        .route("/api/v1/admin/players", get(find_players))
+        .route("/api/v1/admin/players/test", post(test_player))
+        .with_state(Arc::new(api))
+}
+
+#[derive(Serialize)]
+struct SetupDto<'a> {
+    state: &'static str,
+    /// Whether a player is set: the kiosk can't tell from the snapshot
+    /// before a set player reports.
+    player: bool,
+    addresses: &'a [String],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    code: Option<String>,
+}
+
+async fn setup_state(
+    State(api): State<Api>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> Response {
+    let from_this_machine = from_this_machine(peer, &headers);
+    let admin = Arc::clone(&api.admin);
+    match blocking(move || admin.setup(from_this_machine)).await {
+        Ok(view) => no_store(Json(SetupDto {
+            state: match view.state {
+                SetupState::NeedsAdmin => "needs-admin",
+                SetupState::NeedsPlayer => "needs-player",
+                SetupState::Ready => "ready",
+            },
+            player: view.player,
+            addresses: &api.addresses,
+            code: view.code,
+        })),
+        Err(error) => storage_failed(&error),
+    }
+}
+
+/// Only a loopback peer without forwarding headers (a proxy on this
+/// machine forwards other machines' requests), addressed to a loopback
+/// name: a page that rebinds its own name to 127.0.0.1 in the kiosk's
+/// browser sends its own name.
+fn from_this_machine(peer: SocketAddr, headers: &HeaderMap) -> bool {
+    peer.ip().to_canonical().is_loopback()
+        && !headers.contains_key(header::FORWARDED)
+        && !headers.contains_key("x-forwarded-for")
+        && headers
+            .get(header::HOST)
+            .and_then(|host| host.to_str().ok())
+            .is_some_and(is_loopback_name)
+}
+
+/// `localhost`, `127.0.0.1` or `[::1]`, with or without a port.
+fn is_loopback_name(host: &str) -> bool {
+    let name = match host.rsplit_once(':') {
+        Some((name, port)) if !name.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) => name,
+        _ => host,
+    };
+    ["localhost", "127.0.0.1", "[::1]"]
+        .iter()
+        .any(|loopback| name.eq_ignore_ascii_case(loopback))
+}
+
+#[derive(Deserialize)]
+struct NewAdminDto {
+    username: String,
+    password: String,
+    #[serde(default)]
+    code: Option<String>,
+}
+
+async fn create_admin(
+    State(api): State<Api>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    Json(request): Json<NewAdminDto>,
+) -> Response {
+    let admin = Arc::clone(&api.admin);
+    let result = blocking(move || {
+        admin.create_admin(
+            peer.ip().to_canonical(),
+            &NewAdmin {
+                username: request.username,
+                password: request.password,
+                code: request.code.filter(|code| !code.trim().is_empty()),
+            },
+        )
+    })
+    .await;
+    match result {
+        Ok(session) => with_session(StatusCode::CREATED, &session),
+        Err(error) => admin_error(&error),
+    }
+}
+
+#[derive(Deserialize)]
+struct LoginDto {
+    username: String,
+    password: String,
+}
+
+async fn login(
+    State(api): State<Api>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    Json(request): Json<LoginDto>,
+) -> Response {
+    let admin = Arc::clone(&api.admin);
+    let result = blocking(move || {
+        admin.login(
+            peer.ip().to_canonical(),
+            &request.username,
+            &request.password,
+        )
+    })
+    .await;
+    match result {
+        Ok(session) => with_session(StatusCode::NO_CONTENT, &session),
+        Err(error) => admin_error(&error),
+    }
+}
+
+/// Any JSON object: the body only proves the request isn't a form.
+#[derive(Deserialize)]
+struct Empty {}
+
+async fn logout(State(api): State<Api>, headers: HeaderMap, Json(_): Json<Empty>) -> Response {
+    if let Some(token) = session_token(&headers) {
+        let admin = Arc::clone(&api.admin);
+        if let Err(error) = blocking(move || admin.logout(&token)).await {
+            return storage_failed(&error);
+        }
+    }
+    let mut response = StatusCode::NO_CONTENT.into_response();
+    response.headers_mut().insert(
+        header::SET_COOKIE,
+        HeaderValue::from_static(
+            "jukelight_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0",
+        ),
+    );
+    response
+}
+
+#[derive(Serialize)]
+struct SessionDto {
+    username: String,
+}
+
+async fn session(State(api): State<Api>, headers: HeaderMap) -> Response {
+    match logged_in(&api, &headers).await {
+        Ok(username) => no_store(Json(SessionDto { username })),
+        Err(denied) => denied.into_response(),
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct PlayerDto {
+    host: String,
+    port: u16,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SettingsDto {
+    player: Option<PlayerDto>,
+    grace_minutes: u64,
+    input_limit_minutes: u64,
+    speaker_names: BTreeMap<String, String>,
+    output_speaker: Option<String>,
+}
+
+impl From<&Settings> for SettingsDto {
+    fn from(settings: &Settings) -> Self {
+        Self {
+            player: settings.player().map(|player| PlayerDto {
+                host: player.host().to_owned(),
+                port: player.port(),
+            }),
+            grace_minutes: settings.grace().as_secs() / 60,
+            input_limit_minutes: settings.input_limit().as_secs() / 60,
+            speaker_names: settings.speaker_names().clone(),
+            output_speaker: settings.output_speaker().map(str::to_owned),
+        }
+    }
+}
+
+async fn read_settings(State(api): State<Api>, headers: HeaderMap) -> Response {
+    match logged_in(&api, &headers).await {
+        Ok(_) => no_store(Json(SettingsDto::from(&api.settings.current()))),
+        Err(denied) => denied.into_response(),
+    }
+}
+
+/// A player in a change: the port defaults to BluOS's.
+#[derive(Deserialize)]
+struct PlayerChangeDto {
+    host: String,
+    #[serde(default)]
+    port: Option<u16>,
+}
+
+/// A change: a missing key keeps a setting, `null` clears the player or
+/// the output speaker.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[allow(clippy::option_option)] // missing, null or a value: three cases
+struct SettingsChangeDto {
+    #[serde(default, deserialize_with = "present")]
+    player: Option<Option<PlayerChangeDto>>,
+    grace_minutes: Option<u64>,
+    input_limit_minutes: Option<u64>,
+    speaker_names: Option<BTreeMap<String, String>>,
+    #[serde(default, deserialize_with = "present")]
+    output_speaker: Option<Option<String>>,
+}
+
+/// Tells a key set to `null` (`Some(None)`) from a missing one (`None`).
+#[allow(clippy::option_option)]
+fn present<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(deserializer).map(Some)
+}
+
+async fn change_settings(
+    State(api): State<Api>,
+    headers: HeaderMap,
+    Json(change): Json<SettingsChangeDto>,
+) -> Response {
+    if let Err(denied) = logged_in(&api, &headers).await {
+        return denied.into_response();
+    }
+    let change = SettingsChange {
+        player: change.player.map(|player| {
+            player.map(|player| (player.host, player.port.unwrap_or(DEFAULT_PLAYER_PORT)))
+        }),
+        grace_minutes: change.grace_minutes,
+        input_limit_minutes: change.input_limit_minutes,
+        speaker_names: change.speaker_names,
+        output_speaker: change.output_speaker,
+    };
+    let settings = Arc::clone(&api.settings);
+    match blocking(move || settings.change(change)).await {
+        Ok(stored) => no_store(Json(SettingsDto::from(&stored))),
+        Err(ChangeError::Refused(refused)) => refused_fields(refused.fields()),
+        Err(ChangeError::Storage(error)) => storage_failed(&error),
+    }
+}
+
+#[derive(Serialize)]
+struct PlayersDto {
+    players: Vec<FoundPlayerDto>,
+}
+
+#[derive(Serialize)]
+struct FoundPlayerDto {
+    name: String,
+    host: String,
+    port: u16,
+}
+
+async fn find_players(State(api): State<Api>, headers: HeaderMap) -> Response {
+    if let Err(denied) = logged_in(&api, &headers).await {
+        return denied.into_response();
+    }
+    let players = api.discovery.discover(api.discovery_wait).await;
+    no_store(Json(PlayersDto {
+        players: players
+            .into_iter()
+            .map(|FoundPlayer { name, host, port }| FoundPlayerDto { name, host, port })
+            .collect(),
+    }))
+}
+
+#[derive(Serialize)]
+struct ProbedDto {
+    name: String,
+    model: Option<String>,
+}
+
+async fn test_player(
+    State(api): State<Api>,
+    headers: HeaderMap,
+    Json(player): Json<PlayerChangeDto>,
+) -> Response {
+    if let Err(denied) = logged_in(&api, &headers).await {
+        return denied.into_response();
+    }
+    let address = match PlayerAddress::new(&player.host, player.port.unwrap_or(DEFAULT_PLAYER_PORT))
+    {
+        Ok(address) => address,
+        Err(refused) => return refused_fields(refused.fields()),
+    };
+    match api.probe.probe(&address).await {
+        Ok(probed) => no_store(Json(ProbedDto {
+            name: probed.name,
+            model: probed.model,
+        })),
+        Err(error) => problem(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            match error {
+                ProbeError::NoAnswer => "no-answer",
+                ProbeError::NotAPlayer => "not-a-player",
+            },
+            &error.to_string(),
+        ),
+    }
+}
+
+/// Why an admin request is refused before it starts.
+enum Denied {
+    NotLoggedIn,
+    Storage(StorageError),
+}
+
+impl IntoResponse for Denied {
+    fn into_response(self) -> Response {
+        match self {
+            Self::NotLoggedIn => problem(StatusCode::UNAUTHORIZED, "not-logged-in", "log in first"),
+            Self::Storage(error) => storage_failed(&error),
+        }
+    }
+}
+
+/// The admin's username, or why the request is refused.
+async fn logged_in(api: &Api, headers: &HeaderMap) -> Result<String, Denied> {
+    let token = session_token(headers).ok_or(Denied::NotLoggedIn)?;
+    let admin = Arc::clone(&api.admin);
+    match blocking(move || admin.check(&token)).await {
+        Ok(Some(username)) => Ok(username),
+        Ok(None) => Err(Denied::NotLoggedIn),
+        Err(error) => Err(Denied::Storage(error)),
+    }
+}
+
+fn session_token(headers: &HeaderMap) -> Option<String> {
+    headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(';'))
+        .find_map(|pair| {
+            let (name, value) = pair.trim().split_once('=')?;
+            (name == COOKIE && !value.is_empty()).then(|| value.to_owned())
+        })
+}
+
+fn with_session(status: StatusCode, session: &Session) -> Response {
+    let cookie = format!(
+        "{COOKIE}={}; HttpOnly; SameSite=Strict; Path=/; Max-Age={COOKIE_MAX_AGE}",
+        session.token
+    );
+    let mut response = status.into_response();
+    if let Ok(value) = HeaderValue::from_str(&cookie) {
+        response.headers_mut().insert(header::SET_COOKIE, value);
+    }
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
+#[derive(Serialize)]
+struct ProblemDto<'a> {
+    reason: &'a str,
+    error: &'a str,
+}
+
+fn problem(status: StatusCode, reason: &str, error: &str) -> Response {
+    (status, no_store(Json(ProblemDto { reason, error }))).into_response()
+}
+
+fn admin_error(error: &AdminError) -> Response {
+    let (status, reason) = match error {
+        AdminError::AdminExists => (StatusCode::CONFLICT, "admin-exists"),
+        AdminError::InvalidUsername => (StatusCode::BAD_REQUEST, "invalid-username"),
+        AdminError::ShortPassword => (StatusCode::BAD_REQUEST, "short-password"),
+        AdminError::WrongCode => (StatusCode::FORBIDDEN, "wrong-code"),
+        AdminError::SetupClosed => (StatusCode::FORBIDDEN, "setup-closed"),
+        AdminError::WrongCredentials => (StatusCode::UNAUTHORIZED, "wrong-credentials"),
+        AdminError::TooManyAttempts => (StatusCode::TOO_MANY_REQUESTS, "too-many-attempts"),
+        AdminError::Storage(error) => return storage_failed(error),
+    };
+    problem(status, reason, &error.to_string())
+}
+
+#[derive(Serialize)]
+struct FieldErrorDto {
+    field: &'static str,
+    message: String,
+}
+
+#[derive(Serialize)]
+struct FieldErrorsDto {
+    errors: Vec<FieldErrorDto>,
+}
+
+fn refused_fields(fields: &[RefusedField]) -> Response {
+    let errors = fields
+        .iter()
+        .map(|refused| FieldErrorDto {
+            field: match refused.field {
+                SettingField::PlayerAddress => "player.host",
+                SettingField::PlayerPort => "player.port",
+                SettingField::Grace => "graceMinutes",
+                SettingField::InputLimit => "inputLimitMinutes",
+                SettingField::SpeakerNames => "speakerNames",
+                SettingField::OutputSpeaker => "outputSpeaker",
+            },
+            message: refused.reason.clone(),
+        })
+        .collect();
+    (
+        StatusCode::UNPROCESSABLE_ENTITY,
+        no_store(Json(FieldErrorsDto { errors })),
+    )
+        .into_response()
+}
+
+fn storage_failed(error: &StorageError) -> Response {
+    tracing::error!(%error, "admin request failed");
+    problem(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "storage",
+        "Jukelight couldn't read or store its data",
+    )
+}
+
+/// Answers that hold a code, a session or settings are never cached.
+fn no_store(body: impl IntoResponse) -> Response {
+    let mut response = body.into_response();
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
+/// Database calls and password hashing run off the async threads.
+async fn blocking<T: Send + 'static, E: From<StorageError> + Send + 'static>(
+    work: impl FnOnce() -> Result<T, E> + Send + 'static,
+) -> Result<T, E> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .unwrap_or_else(|error| Err(StorageError(error.to_string()).into()))
+}

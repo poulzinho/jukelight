@@ -97,3 +97,10 @@ fn a_failed_save_changes_nothing() {
     assert!(!changes.has_changed().unwrap(), "nothing published");
     assert_eq!(opened.service.current().grace(), 10 * MINUTE);
 }
+
+#[test]
+fn in_memory_admin_meets_the_contract() {
+    jukelight_application::testing::contract::admin_repository_contract(
+        &jukelight_application::testing::InMemoryAdmin::default(),
+    );
+}

@@ -91,11 +91,17 @@ The password is hashed with Argon2id (the `argon2` crate's defaults).
 A login creates a random 32-byte session id, sent as the cookie
 `jukelight_session` (`HttpOnly`, `SameSite=Strict`, `Path=/`, 30 days);
 the database keeps only its SHA-256, so a copy of the database can't be
-used to log in. Requests that change something must send
+used to log in. Each admin gets a random id, stored with each of its
+sessions: a session is stored only while that admin exists (in one
+statement) and accepted only for it, so a login that overlaps
+`reset-admin` can't hand a session to the next admin; the first session
+is stored in the same transaction as the admin. Requests that change something must send
 `Content-Type: application/json`: with `SameSite=Strict`, this stops
 other sites from sending changes, since a cross-site JSON request needs
 a CORS preflight that Jukelight never allows. Failed logins are counted
-per address in memory (5 in a row, then 1 minute).
+per address in memory (5 in a row, then 1 minute). Attempts still being
+checked count towards the limit, so attempts sent at once can't all pass
+the check; a success clears only the finished failures.
 
 - *Alternative:* `ADMIN_TOKEN` in the environment, the earlier plan.
   Rejected: it means editing a file, against this change's goal.
@@ -108,19 +114,24 @@ per address in memory (5 in a row, then 1 minute).
 From the exploration's three options (code only on the same machine, a
 time window like Portainer's, the code in the log like Jupyter's): the
 code is given only to loopback requests without forwarding headers, read
-from the connection's peer address (`ConnectInfo`). This works because
+from the connection's peer address (`ConnectInfo`), and addressed to
+`localhost`, `127.0.0.1` or `[::1]`: a page that rebinds its own name to
+127.0.0.1 in the kiosk's browser sends its own name in `Host`. This works because
 the container uses host networking and the kiosk's Chromium runs on the
 same machine. When no kiosk runs there, no loopback request ever receives
 the code, so a 15-minute window after the start lets the admin be created
 without it; once a loopback request has received the code, the window
 closes, so an attacker on the network can't race the owner who sees the
-code. The log never shows the code: a log is often shared in bug reports.
+code. Creating the admin holds the setup state from the code check until
+the admin is stored, so a request for the code waits for a creation on
+its way. The log never shows the code: a log is often shared in bug reports.
 
 The server reads whether an admin exists from the database on each setup
 or admin request, so `jukelight reset-admin` (a subcommand of the same
 binary, run with `docker compose exec`) takes effect without a restart:
 when the server sees the admin gone, it creates a new code and opens a new
-window from that moment.
+window from that moment. An admin that exists at start is noted then, so
+the server notices its removal even before any setup request.
 
 ### 6. Finding and testing players in the BluOS adapter
 
@@ -128,7 +139,8 @@ window from that moment.
 `crates/adapter-bluos`: discovery browses `_musc._tcp.local.` with
 `mdns-sd` for 5 seconds and keeps one IPv4 address per announced
 instance; the probe asks `/SyncStatus` with a 5-second timeout through the
-adapter's existing HTTP client and parser. The vendor's service name and
+adapter's parser, accepts only a `SyncStatus` answer from that URL, and
+follows no redirects (nor does the monitor of a saved player). The vendor's service name and
 attributes stay in the adapter.
 
 - *Alternative:* LSDP (BluOS's own UDP discovery on port 11430).
@@ -219,6 +231,11 @@ addresses (`if-addrs`, already used by `mdns-sd`), with `HTTP_PORT`.
   notes and docs say so.
 - [mDNS doesn't cross VLANs or some mesh Wi-Fi] → Typing an address stays
   in the wizard.
+- [Jukelight's mDNS search shares port 5353 with the host's Avahi; and on
+  macOS the firewall keeps an unsigned binary from hearing the network,
+  so discovery can't be checked on a Mac (found while applying 2.5)] →
+  To be checked on the reference host (task 2.6); typing an address
+  always works.
 
 ## Migration Plan
 

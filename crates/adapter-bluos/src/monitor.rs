@@ -85,6 +85,15 @@ struct Session {
     playlist: Vec<PlaylistEntry>,
 }
 
+/// An HTTP client for the player: it follows no redirects, so requests go
+/// only to the player's own address.
+pub(crate) fn player_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap_or_default()
+}
+
 /// The player's base URL. An IPv6 address goes in brackets, so its colons
 /// can't be mistaken for the port's.
 pub fn base_url(host: &str, port: u16) -> String {
@@ -103,7 +112,7 @@ impl BluosMonitor {
                 base_url,
                 timing: Timing::default(),
                 clock,
-                client: reqwest::Client::new(),
+                client: player_client(),
             }),
         }
     }

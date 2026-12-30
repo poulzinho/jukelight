@@ -1,6 +1,7 @@
 //! Jukelight's application layer: the ports adapters implement, and the
 //! services that turn device reports into the snapshot the kiosk shows.
 
+mod admin;
 mod arbiter;
 mod display;
 mod monitor;
@@ -9,12 +10,17 @@ mod ports;
 mod settings;
 pub mod testing;
 
+pub use admin::{
+    AdminError, AdminService, NewAdmin, SETUP_CODE_ALPHABET, Session, SetupState, SetupView,
+};
 pub use arbiter::arbitrate;
 pub use display::{DisplayController, DisplayHandle};
 pub use monitor::{DeviceSlot, PlayerHandle, PlayerMonitor};
 pub use names::SpeakerNames;
 pub use ports::{
-    ArtworkError, ArtworkId, ArtworkSize, ArtworkSource, BrandLogos, Clock, DeviceMonitor, Image,
-    SessionProvider, SettingsRepository, StorageError, SystemClock,
+    AdminAccount, AdminRepository, AdminSession, ArtworkError, ArtworkId, ArtworkSize,
+    ArtworkSource, BrandLogos, Clock, DeviceMonitor, FoundPlayer, Image, NewSession,
+    PlayerDiscovery, PlayerProbe, ProbeError, ProbedPlayer, SessionProvider, SettingsRepository,
+    StorageError, SystemClock,
 };
 pub use settings::{ChangeError, Opened, SettingsService};
