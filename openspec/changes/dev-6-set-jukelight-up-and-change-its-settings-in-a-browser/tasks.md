@@ -55,14 +55,24 @@
 
 ## 3. The admin app (stack layer 3, DEV-73: web/admin, HTTP, CI, Docker)
 
-- [x] 3.1 Scaffold `web/admin` (Vite, React, TypeScript strict, Tailwind v4 with Jukelight's colours in `rem`, ESLint, Vitest, `base: "/admin/"`), the messages file with `t()`, and the failing pseudo-locale test "No text in components"; verify with `npm run lint`, `npm run typecheck` and `npm test` in `web/admin`
+- [x] 3.1 Scaffold `web/admin` (Vite, React, TypeScript strict, Tailwind v4 with Jukelight's colours in `rem`, Oxlint, Vitest, `base: "/admin/"`), the messages file with `t()`, and the failing pseudo-locale test "No text in components"; verify with `npm run lint`, `npm run typecheck` and `npm test` in `web/admin`
 - [x] 3.2 Embed the admin build in `build.rs` (placeholder without a build); write failing HTTP tests "Open the admin app" and "Reload a page of the app", then serve `/admin` with its fallback; verify with `cargo test -p jukelight-adapter-http`
 - [x] 3.3 Write failing component tests for every "First wizard" scenario (create the admin with the code field, players found, no player found, test fails, done), then the wizard against a typed API client; verify with the admin app's tests
 - [x] 3.4 Write failing component tests for "Change the grace period" and "Refused value", then the settings page with the player, grace period, input limit, speaker names and output speaker; plus login and logout; verify with the admin app's tests
 - [x] 3.5 Add Playwright screenshots of each view (fresh setup, player step, settings, a refused value) against the backend with a fake player; verify with `npx playwright test` in `web/admin`
-- [x] 3.6 Add the admin build stage to the `Dockerfile`; in CI, check the admin app in the web job, rename it "Web apps (lint, typecheck, tests)" together with its check in `.github/rulesets/main.json`, and take the admin screenshots in the e2e job; verify with `.github/rulesets/check-main.sh` and a green CI run (the renamed check is applied with `--method PUT` just before layer 3 merges, as `CONTRIBUTING.md` describes: a step at merge time)
+- [x] 3.6 Add the admin build stage to the `Dockerfile`; in CI, check the admin app in the web job, rename it "Web apps (lint, typecheck, tests)" together with its check in `.github/rulesets/main.json`, and take the admin screenshots in the e2e job; verify with `.github/rulesets/check-main.sh` and a green CI run The owner applies the renamed check to the ruleset with `--method PUT` just before layer 3 merges. `CONTRIBUTING.md` describes this step.
 - [x] 3.8 Found while applying (3.1): the commit scopes had none for the admin app; add `admin` to the scopes in `openspec/config.yaml`
 - [x] 3.9 Found in CI (3.7): the e2e job had no browser for the admin app's Playwright, and CodeQL flagged its test password made with `Math.random()`; install Chromium for it too, and make the password with `randomUUID()`
+- [x] 3.10 Found in review (#67): when loading the setup state or the session fails, the app shows an error with no way out but a page reload; add a "Try again" button that loads again
+- [x] 3.11 Found in review (#67): when the session ends elsewhere (another tab logs out, `reset-admin`), the admin's requests answer 401 but the app stays on its page; go back to the login page on any 401 from an admin request
+- [x] 3.12 Found in review (#67): a failed search for players looks the same as a search that found none; say that the search failed, and keep "Search again"
+- [x] 3.13 Found in review (#67): after a test, editing the address or port keeps the old result, and "Use this player" saves the tested address, not the one shown; clear the result on any edit, and ignore a test answer that arrives after an edit
+- [x] 3.14 Found in review (#67): an empty minutes field is sent as 0, and a negative or fractional one gets a general error instead of the field's reason; check the minutes in the app first, with Jukelight's reason by the field
+- [x] 3.15 Found in review (#67): two rows with the same Music Assistant name keep only the last one, without a word; refuse it by the speakers, naming the speaker
+- [x] 3.16 Found in review (#67): choosing a player resets unsaved edits of the other settings; keep them
+- [x] 3.17 Found in review (#67): a failed logout is hidden and the admin stays logged in without a word; say so, and leave the page only once the logout worked
+- [x] 3.18 Found in review (#67): no pseudo-locale test reaches the "Done" view; add one
+- [x] 3.19 Found in review (#67): passive wording in three messages and two comments; task 3.1 names ESLint where the app uses Oxlint; task 3.6's last sentence is long and passive
 - [ ] 3.7 Verify the layer (as 1.9, plus the admin app's lint, typecheck and tests); open the pull request and verify CI is green
 
 ## 4. The "Set me up" screen, docs and acceptance (stack layer 4, DEV-74: kiosk, docs, reference host)
