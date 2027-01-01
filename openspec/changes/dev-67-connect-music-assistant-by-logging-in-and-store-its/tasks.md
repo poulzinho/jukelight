@@ -23,6 +23,7 @@
 - [x] 1.22 CodeRabbit on #70, after 1.15: there was no test of the race itself. Change only the stored address through the settings, let the supervisor run, and check that it builds no provider for that address, so the new server never gets the old token.
 - [x] 1.23 CodeRabbit on #70, after 1.12: `http://0xc0a80132:8095` was accepted, and URL parsers read that host as `192.168.1.50`. Refuse a host whose last label is a number in any form (decimal, or hexadecimal with `0x`) unless the whole host is a dotted decimal IPv4 address. Test: hexadecimal and short numeric forms are refused.
 - [x] 1.24 CodeRabbit on #70, after 1.21: the "Domain" point of design decision 4 is still one long sentence. Split it.
+- [x] 1.25 Found while applying (1.22): `a_changed_token_is_logged_by_name_only` failed now and then under the load of the full test run. `tracing` caches across threads whether a log line is wanted, so another test in the same binary could hide the line from this test's thread-local capture. Move the test into a binary of its own (`music_assistant_log.rs`), as the Music Assistant adapter's log tests already are. Verified with four full runs.
 - [ ] 1.10 Verify the layer: `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `cargo deny check`, and the kiosk's and admin app's lint, typecheck and tests. Open the pull request and check that CI passes.
 
 ## 2. Logging in, finding servers and the admin API (stack layer 2, DEV-78: application, Music Assistant adapter, HTTP, app)
