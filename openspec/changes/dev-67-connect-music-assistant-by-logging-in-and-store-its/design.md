@@ -165,4 +165,4 @@ See proposal.md for why. The current state this design builds on:
 
 ## Open Questions
 
-- Does Music Assistant 2.10's `/info` answer without a token on every install, including behind its own login? We'll check with a recorded response from the reference host in layer 2. If it doesn't, the probe recognises Music Assistant by the 401 body of `/api` instead. The specs don't change either way.
+None left. The one about `/info` was settled in layer 2 (task 2.1, 2026-12-31): Music Assistant 2.10.6 answers `GET /info` without a token, with `server_version` and `server_id`. `POST /api` and `POST /auth/login` without credentials answer 401. Its `_mass._tcp` announcement carries the same fields in its TXT record, on port 8095.

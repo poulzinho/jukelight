@@ -1,0 +1,12 @@
+[
+  {
+    "type": "player",
+    "domain": "bluesound",
+    "name": "Bluesound",
+    "instance_id": "bluesound",
+    "supported_features": [],
+    "available": true,
+    "is_streaming_provider": null,
+    "lookup_key": "bluesound"
+  }
+]
