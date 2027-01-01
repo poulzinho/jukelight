@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { type Page, expect, test } from '@playwright/test'
 import { type Backend, startBackend } from './backend.ts'
+import { type Fake, MA_PASSWORD, startFakeMusicAssistant, startFakePlayer } from './fakes.ts'
 
 // Made at run time, from the system's random numbers.
 const PASSWORD = randomUUID()
@@ -16,6 +17,13 @@ async function expectNoSidewaysScroll(page: Page) {
     () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
   )
   expect(overflow).toBeLessThanOrEqual(0)
+}
+
+async function logIn(page: Page, backend: Backend) {
+  await page.goto(`${backend.url}/admin`)
+  await page.getByLabel('Username').fill('admin')
+  await page.getByLabel('Password').fill(PASSWORD)
+  await page.getByRole('button', { name: 'Log in' }).click()
 }
 
 async function createAdmin(page: Page, backend: Backend) {
@@ -41,11 +49,14 @@ test.describe.serial('fresh install: the wizard', () => {
     await screenshot(page, 'create-admin')
   })
 
-  test('choose the player: none found, a typed address that nothing answers', async ({ page }) => {
+  test('choose the player: the search ends, a typed address that nothing answers', async ({ page }) => {
     await createAdmin(page, backend)
     await expect(page.getByText('Step 2 of 3')).toBeVisible()
-    // The search listens for 5 seconds; a test network has no player.
-    await expect(page.getByText('No player found on the network')).toBeVisible({ timeout: 15_000 })
+    // The search listens for 5 seconds. A test network has no player, but a
+    // home network may: either way, the search ends.
+    await expect(
+      page.getByText('No player found on the network').or(page.getByText('Players on your network')),
+    ).toBeVisible({ timeout: 15_000 })
     await screenshot(page, 'player-step')
     // A local port nothing listens on: refused at once.
     await page.getByLabel('Address').fill('127.0.0.1')
@@ -54,6 +65,31 @@ test.describe.serial('fresh install: the wizard', () => {
     await expect(page.getByRole('alert')).toHaveText('No player answers at 127.0.0.1.')
     await expectNoSidewaysScroll(page)
     await screenshot(page, 'player-no-answer')
+  })
+
+  test('a player that answers, then the optional Music Assistant step, skipped', async ({ page }) => {
+    const player = await startFakePlayer()
+    try {
+      await logIn(page, backend)
+      await page.getByLabel('Address').fill(player.host)
+      await page.getByLabel('Port').fill(String(player.port))
+      await page.getByRole('button', { name: 'Test' }).click()
+      await page.getByRole('button', { name: 'Use this player' }).click()
+      await expect(page.getByText('Step 3 of 3')).toBeVisible()
+      await expect(page.getByRole('heading', { name: 'Connect Music Assistant' })).toBeVisible()
+      // The search ends, with or without a Music Assistant on the network.
+      await expect(
+        page
+          .getByText('No Music Assistant found on the network')
+          .or(page.getByText('Music Assistant on your network')),
+      ).toBeVisible({ timeout: 15_000 })
+      await expectNoSidewaysScroll(page)
+      await screenshot(page, 'music-assistant-step')
+      await page.getByRole('button', { name: 'Skip' }).click()
+      await expect(page.getByRole('heading', { name: 'Jukelight is set up' })).toBeVisible()
+    } finally {
+      await player.stop()
+    }
   })
 })
 
@@ -92,5 +128,36 @@ test.describe.serial('settings', () => {
     await grace.fill('5')
     await page.getByRole('button', { name: 'Save' }).click()
     await expect(page.getByText('Saved.')).toBeVisible()
+  })
+
+  test('connect Music Assistant by login, then disconnect', async ({ page }) => {
+    const musicAssistant: Fake = await startFakeMusicAssistant()
+    try {
+      await logIn(page, backend)
+      const section = page.locator('section', {
+        has: page.getByRole('heading', { name: 'Music Assistant' }),
+      })
+      await expect(section.getByText("Music Assistant isn't connected.")).toBeVisible()
+      await section.getByRole('button', { name: 'Connect Music Assistant' }).click()
+      await section.getByLabel('Music Assistant address').fill(musicAssistant.url)
+      await section.getByLabel('Music Assistant username').fill('jukelight')
+      await section.getByLabel('Music Assistant password').fill('wrong-password')
+      await section.getByRole('button', { name: 'Connect', exact: true }).click()
+      await expect(section.getByText('Music Assistant refused the username or password.')).toBeVisible()
+      await expect(section.getByLabel('Music Assistant password')).toHaveValue('')
+      await screenshot(page, 'music-assistant-refused')
+
+      await section.getByLabel('Music Assistant password').fill(MA_PASSWORD)
+      await section.getByRole('button', { name: 'Connect', exact: true }).click()
+      await expect(section.getByText('Token set')).toBeVisible()
+      await expect(section.getByText(musicAssistant.url)).toBeVisible()
+      await expectNoSidewaysScroll(page)
+      await screenshot(page, 'music-assistant-connected')
+
+      await section.getByRole('button', { name: 'Disconnect' }).click()
+      await expect(section.getByText("Music Assistant isn't connected.")).toBeVisible()
+    } finally {
+      await musicAssistant.stop()
+    }
   })
 })
