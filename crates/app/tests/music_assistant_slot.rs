@@ -89,7 +89,7 @@ fn claimed_device() -> DeviceSnapshot {
 struct World {
     connection: Arc<MusicAssistantConnection>,
     slots: watch::Receiver<ProviderSlot>,
-    _settings: Arc<SettingsService>,
+    settings: Arc<SettingsService>,
 }
 
 fn world() -> World {
@@ -114,7 +114,7 @@ fn world() -> World {
     World {
         connection,
         slots: supervised.providers,
-        _settings: settings,
+        settings,
     }
 }
 
@@ -240,6 +240,54 @@ async fn disconnecting_stops_the_requests() {
     let asked = server.count();
     tokio::time::sleep(Duration::from_millis(600)).await;
     assert_eq!(server.count(), asked, "Music Assistant is no longer asked");
+}
+
+/// Found in review (#70): the race itself. The stored address changes
+/// first and the supervisor runs before the token follows; it must build no
+/// provider for the new address, so the new server never gets the old token.
+#[tokio::test]
+async fn a_new_address_alone_never_gets_the_old_token() {
+    let mut world = world();
+    let (first, first_address) = Server::start().await;
+    let (second, second_address) = Server::start().await;
+    world
+        .connection
+        .store(&first_address, &Secret::new("example-token-a"))
+        .unwrap();
+    let old = next_provider(&mut world.slots, None).await.unwrap();
+    until("the first server is asked", || first.count() > 0).await;
+
+    world
+        .settings
+        .change(jukelight_domain::SettingsChange {
+            music_assistant: Some(Some(second_address.as_str().to_owned())),
+            ..jukelight_domain::SettingsChange::default()
+        })
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    let current = world.slots.borrow().clone().expect("still a provider");
+    assert!(
+        Arc::ptr_eq(&current, &old),
+        "no provider for the address alone"
+    );
+    assert_eq!(second.count(), 0, "the new server is not asked");
+
+    world
+        .connection
+        .store(&second_address, &Secret::new("example-token-b"))
+        .unwrap();
+    let _new = next_provider(&mut world.slots, Some(&old)).await;
+    until("the second server is asked", || second.count() > 0).await;
+    assert!(
+        second
+            .tokens
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|t| t == "example-token-b"),
+        "the new server only ever gets its own token"
+    );
 }
 
 /// A Music Assistant server that answers `players/get` only after a
