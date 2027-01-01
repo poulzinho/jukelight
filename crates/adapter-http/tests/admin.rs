@@ -16,12 +16,15 @@ use futures::FutureExt;
 use futures::future::BoxFuture;
 use http_body_util::BodyExt;
 use jukelight_adapter_http::{AdminApi, admin_router};
-use jukelight_application::testing::{FixedClock, InMemoryAdmin, InMemorySettings};
-use jukelight_application::{
-    AdminService, FoundPlayer, PlayerDiscovery, PlayerProbe, ProbeError, ProbedPlayer,
-    SettingsService,
+use jukelight_application::testing::{
+    FakeMusicAssistant, FixedClock, InMemoryAdmin, InMemorySecrets, InMemorySettings,
+    InMemorySettingsWithSecret,
 };
-use jukelight_domain::{PlayerAddress, Settings};
+use jukelight_application::{
+    AdminService, FoundPlayer, FoundServer, MusicAssistantConnection, MusicAssistantDiscovery,
+    PlayerDiscovery, PlayerProbe, ProbeError, ProbedPlayer, SecretStore, SettingsService,
+};
+use jukelight_domain::{MusicAssistantAddress, PlayerAddress, Settings};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
@@ -76,17 +79,48 @@ impl PlayerProbe for TestProbe {
     }
 }
 
+/// One Music Assistant server on the network.
+struct OneServer;
+
+impl MusicAssistantDiscovery for OneServer {
+    fn discover(&self, _wait: Duration) -> BoxFuture<'static, Vec<FoundServer>> {
+        async {
+            vec![FoundServer {
+                name: "Music Assistant".into(),
+                address: MusicAssistantAddress::new("http://192.168.1.50:8095").unwrap(),
+            }]
+        }
+        .boxed()
+    }
+}
+
 struct Fixture {
     api: Router,
     settings: Arc<SettingsService>,
+    secrets: Arc<InMemorySecrets>,
+    music_assistant: Arc<FakeMusicAssistant>,
 }
 
 fn fixture() -> Fixture {
+    let repository = Arc::new(InMemorySettings::default());
     let settings = Arc::new(
-        SettingsService::open(Arc::new(InMemorySettings::default()), Settings::default)
+        SettingsService::open(Arc::clone(&repository) as _, Settings::default)
             .unwrap()
             .service,
     );
+    let secrets = Arc::new(InMemorySecrets::default());
+    let connection = Arc::new(
+        MusicAssistantConnection::new(
+            Arc::clone(&settings),
+            Arc::clone(&secrets) as Arc<dyn SecretStore>,
+            Arc::new(InMemorySettingsWithSecret::new(
+                repository,
+                Arc::clone(&secrets),
+            )),
+        )
+        .unwrap(),
+    );
+    let music_assistant = Arc::new(FakeMusicAssistant::default());
     let admin = Arc::new(AdminService::new(
         Arc::new(InMemoryAdmin::default()),
         settings.subscribe(),
@@ -103,8 +137,17 @@ fn fixture() -> Fixture {
             "http://192.168.1.10:8080/admin".into(),
         ],
         discovery_wait: Duration::ZERO,
+        music_assistant: connection,
+        music_assistant_login: Arc::clone(&music_assistant) as _,
+        music_assistant_probe: Arc::clone(&music_assistant) as _,
+        music_assistant_discovery: Arc::new(OneServer),
     });
-    Fixture { api, settings }
+    Fixture {
+        api,
+        settings,
+        secrets,
+        music_assistant,
+    }
 }
 
 struct Response {
@@ -776,5 +819,261 @@ mod admin_app_files {
     async fn a_missing_asset_is_not_the_page() {
         let (status, _, _, _) = page("/admin/assets/missing-0123.js").await;
         assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+}
+
+mod music_assistant {
+    //! Spec: administration, "Admin API" (the Music Assistant scenarios),
+    //! and secrets, "Secrets never leave Jukelight" ("Reading the
+    //! connection").
+
+    use super::*;
+    use jukelight_application::{LoginError, Secret, SecretName, SecretValue, TestError};
+
+    const PATH: &str = "/api/v1/admin/music-assistant";
+    const URL: &str = "http://192.168.1.50:8095";
+
+    fn login_body() -> Value {
+        json!({"address": URL, "username": "jukelight", "password": "example-ma-password"})
+    }
+
+    #[tokio::test]
+    async fn without_a_session_nothing_is_answered() {
+        let fixture = fixture();
+        for request in [
+            get(PATH, None),
+            get(&format!("{PATH}/servers"), None),
+            json_request("POST", PATH, None, &login_body()),
+            json_request("DELETE", PATH, None, &json!({})),
+        ] {
+            let response = send(&fixture.api, PHONE, request).await;
+            assert_eq!(
+                response.status,
+                StatusCode::UNAUTHORIZED,
+                "{}",
+                response.body
+            );
+        }
+        assert_eq!(fixture.music_assistant.logins(), 0);
+    }
+
+    #[tokio::test]
+    async fn read_the_connection_when_none_is_stored() {
+        let fixture = fixture();
+        let session = create_admin(&fixture).await;
+        let response = send(&fixture.api, PHONE, get(PATH, Some(&session))).await;
+        assert_eq!(response.status, StatusCode::OK);
+        assert_eq!(response.body, json!({"address": null, "token": "not-set"}));
+        assert_eq!(response.cache.as_deref(), Some("no-store"));
+    }
+
+    #[tokio::test]
+    async fn connect_with_a_login_then_read_the_connection() {
+        let fixture = fixture();
+        let session = create_admin(&fixture).await;
+
+        let response = send(
+            &fixture.api,
+            PHONE,
+            json_request("POST", PATH, Some(&session), &login_body()),
+        )
+        .await;
+        assert_eq!(response.status, StatusCode::OK, "{}", response.body);
+        assert_eq!(response.body, json!({"address": URL, "token": "set"}));
+        assert_eq!(
+            fixture
+                .secrets
+                .get(SecretName::MusicAssistantToken)
+                .unwrap(),
+            SecretValue::Set(Secret::new("example-created-token"))
+        );
+        assert_eq!(
+            fixture
+                .settings
+                .current()
+                .music_assistant()
+                .map(MusicAssistantAddress::as_str),
+            Some(URL)
+        );
+
+        let read = send(&fixture.api, PHONE, get(PATH, Some(&session))).await;
+        assert_eq!(read.body, json!({"address": URL, "token": "set"}));
+        assert!(!read.body.to_string().contains("example-created-token"));
+    }
+
+    #[tokio::test]
+    async fn connect_with_a_token() {
+        let fixture = fixture();
+        let session = create_admin(&fixture).await;
+        let response = send(
+            &fixture.api,
+            PHONE,
+            json_request(
+                "POST",
+                PATH,
+                Some(&session),
+                &json!({"address": URL, "token": "example-pasted-token"}),
+            ),
+        )
+        .await;
+        assert_eq!(response.status, StatusCode::OK, "{}", response.body);
+        assert_eq!(fixture.music_assistant.logins(), 0);
+        assert_eq!(
+            fixture.music_assistant.tested(),
+            [Secret::new("example-pasted-token")]
+        );
+        assert!(!response.body.to_string().contains("example-pasted-token"));
+    }
+
+    #[tokio::test]
+    async fn connecting_fails_with_a_reason_and_stores_nothing() {
+        for (login, test, reason) in [
+            (Err(LoginError::WrongCredentials), None, "wrong-credentials"),
+            (Err(LoginError::NotAllowed), None, "not-allowed"),
+            (Err(LoginError::NoAnswer), None, "no-answer"),
+            (
+                Err(LoginError::NotMusicAssistant),
+                None,
+                "not-music-assistant",
+            ),
+            (
+                Ok(Secret::new("example-created-token")),
+                Some(TestError::TokenRefused),
+                "token-refused",
+            ),
+        ] {
+            let fixture = fixture();
+            let session = create_admin(&fixture).await;
+            fixture.music_assistant.answer_login(login);
+            if let Some(error) = test {
+                fixture.music_assistant.answer_test(Err(error));
+            }
+
+            let response = send(
+                &fixture.api,
+                PHONE,
+                json_request("POST", PATH, Some(&session), &login_body()),
+            )
+            .await;
+
+            assert_eq!(
+                response.status,
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "{reason}"
+            );
+            assert_eq!(response.body["reason"], reason);
+            assert!(!response.body.to_string().contains("example-ma-password"));
+            assert_eq!(
+                fixture.settings.current().music_assistant(),
+                None,
+                "{reason}"
+            );
+            assert_eq!(
+                fixture
+                    .secrets
+                    .get(SecretName::MusicAssistantToken)
+                    .unwrap(),
+                SecretValue::NotSet,
+                "{reason}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn an_invalid_address_is_a_field_error() {
+        let fixture = fixture();
+        let session = create_admin(&fixture).await;
+        let response = send(
+            &fixture.api,
+            PHONE,
+            json_request(
+                "POST",
+                PATH,
+                Some(&session),
+                &json!({"address": "ftp://192.168.1.50", "token": "example-pasted-token"}),
+            ),
+        )
+        .await;
+        assert_eq!(response.status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(response.body["errors"][0]["field"], "address");
+        assert_eq!(fixture.music_assistant.tested(), []);
+    }
+
+    #[tokio::test]
+    async fn neither_a_password_nor_a_token_is_refused() {
+        let fixture = fixture();
+        let session = create_admin(&fixture).await;
+        let response = send(
+            &fixture.api,
+            PHONE,
+            json_request("POST", PATH, Some(&session), &json!({"address": URL})),
+        )
+        .await;
+        assert_eq!(response.status, StatusCode::BAD_REQUEST);
+        assert_eq!(response.body["reason"], "missing-credentials");
+    }
+
+    #[tokio::test]
+    async fn disconnect() {
+        let fixture = fixture();
+        let session = create_admin(&fixture).await;
+        send(
+            &fixture.api,
+            PHONE,
+            json_request("POST", PATH, Some(&session), &login_body()),
+        )
+        .await;
+
+        let response = send(
+            &fixture.api,
+            PHONE,
+            json_request("DELETE", PATH, Some(&session), &json!({})),
+        )
+        .await;
+
+        assert_eq!(response.status, StatusCode::OK, "{}", response.body);
+        assert_eq!(response.body, json!({"address": null, "token": "not-set"}));
+        assert_eq!(fixture.settings.current().music_assistant(), None);
+    }
+
+    #[tokio::test]
+    async fn changes_must_send_json() {
+        let fixture = fixture();
+        let session = create_admin(&fixture).await;
+        for method in ["POST", "DELETE"] {
+            let request = Request::builder()
+                .method(method)
+                .uri(PATH)
+                .header(header::COOKIE, format!("jukelight_session={session}"))
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(
+                    "address=http%3A%2F%2F192.168.1.50%3A8095&token=x",
+                ))
+                .unwrap();
+            let response = send(&fixture.api, PHONE, request).await;
+            assert_eq!(
+                response.status,
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                "{method}"
+            );
+        }
+        assert_eq!(fixture.music_assistant.tested(), []);
+    }
+
+    #[tokio::test]
+    async fn find_servers() {
+        let fixture = fixture();
+        let session = create_admin(&fixture).await;
+        let response = send(
+            &fixture.api,
+            PHONE,
+            get(&format!("{PATH}/servers"), Some(&session)),
+        )
+        .await;
+        assert_eq!(response.status, StatusCode::OK);
+        assert_eq!(
+            response.body,
+            json!({"servers": [{"name": "Music Assistant", "address": URL}]})
+        );
     }
 }

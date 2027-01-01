@@ -15,11 +15,14 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{get, post};
 use jukelight_application::{
-    AdminError, AdminService, ChangeError, FoundPlayer, NewAdmin, PlayerDiscovery, PlayerProbe,
-    ProbeError, Session, SettingsService, SetupState, StorageError,
+    AdminError, AdminService, ChangeError, ConnectError, ConnectionStatus, Credentials,
+    FoundPlayer, LoginError, MusicAssistantConnection, MusicAssistantDiscovery,
+    MusicAssistantLogin, MusicAssistantProbe, NewAdmin, PlayerDiscovery, PlayerProbe, ProbeError,
+    Secret, Session, SettingsService, SetupState, StorageError, TestError, TokenState,
 };
 use jukelight_domain::{
-    DEFAULT_PLAYER_PORT, PlayerAddress, RefusedField, SettingField, Settings, SettingsChange,
+    DEFAULT_PLAYER_PORT, MusicAssistantAddress, PlayerAddress, RefusedField, SettingField,
+    Settings, SettingsChange,
 };
 use rust_embed::RustEmbed;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -41,8 +44,13 @@ pub struct AdminApi {
     pub probe: Arc<dyn PlayerProbe>,
     /// The admin app's addresses, for the kiosk's "Set me up" screen.
     pub addresses: Vec<String>,
-    /// How long a search for players listens.
+    /// How long a search for players or Music Assistant servers listens.
     pub discovery_wait: Duration,
+    /// The stored Music Assistant connection.
+    pub music_assistant: Arc<MusicAssistantConnection>,
+    pub music_assistant_login: Arc<dyn MusicAssistantLogin>,
+    pub music_assistant_probe: Arc<dyn MusicAssistantProbe>,
+    pub music_assistant_discovery: Arc<dyn MusicAssistantDiscovery>,
 }
 
 type Api = Arc<AdminApi>;
@@ -63,6 +71,16 @@ pub fn admin_router(api: AdminApi) -> Router {
         )
         .route("/api/v1/admin/players", get(find_players))
         .route("/api/v1/admin/players/test", post(test_player))
+        .route(
+            "/api/v1/admin/music-assistant",
+            get(read_music_assistant)
+                .post(connect_music_assistant)
+                .delete(disconnect_music_assistant),
+        )
+        .route(
+            "/api/v1/admin/music-assistant/servers",
+            get(find_music_assistant_servers),
+        )
         .route("/admin", get(admin_page))
         .route("/admin/", get(admin_page))
         .route("/admin/{*path}", get(admin_file))
@@ -410,6 +428,172 @@ async fn test_player(
             &error.to_string(),
         ),
     }
+}
+
+#[derive(Serialize)]
+struct MusicAssistantDto {
+    address: Option<String>,
+    /// `set`, `not-set` or `unreadable`; never the token.
+    token: &'static str,
+}
+
+impl From<&ConnectionStatus> for MusicAssistantDto {
+    fn from(status: &ConnectionStatus) -> Self {
+        Self {
+            address: status
+                .address
+                .as_ref()
+                .map(|address| address.as_str().to_owned()),
+            token: match status.token {
+                TokenState::Set => "set",
+                TokenState::NotSet => "not-set",
+                TokenState::Unreadable => "unreadable",
+            },
+        }
+    }
+}
+
+/// A connect request. The password and the token become a `Secret` as the
+/// JSON is read, and the request is never logged.
+#[derive(Deserialize)]
+struct ConnectDto {
+    address: String,
+    username: Option<String>,
+    #[serde(default, deserialize_with = "secret")]
+    password: Option<Secret>,
+    #[serde(default, deserialize_with = "secret")]
+    token: Option<Secret>,
+}
+
+fn secret<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Secret>, D::Error> {
+    Ok(Option::<String>::deserialize(deserializer)?
+        .filter(|value| !value.trim().is_empty())
+        .map(Secret::new))
+}
+
+#[derive(Serialize)]
+struct ServersDto {
+    servers: Vec<ServerDto>,
+}
+
+#[derive(Serialize)]
+struct ServerDto {
+    name: String,
+    address: String,
+}
+
+async fn read_music_assistant(State(api): State<Api>, headers: HeaderMap) -> Response {
+    if let Err(denied) = logged_in(&api, &headers).await {
+        return denied.into_response();
+    }
+    let connection = Arc::clone(&api.music_assistant);
+    match blocking(move || connection.status()).await {
+        Ok(status) => no_store(Json(MusicAssistantDto::from(&status))),
+        Err(error) => storage_failed(&error),
+    }
+}
+
+async fn connect_music_assistant(
+    State(api): State<Api>,
+    headers: HeaderMap,
+    Json(request): Json<ConnectDto>,
+) -> Response {
+    if let Err(denied) = logged_in(&api, &headers).await {
+        return denied.into_response();
+    }
+    let address = match MusicAssistantAddress::new(&request.address) {
+        Ok(address) => address,
+        Err(refused) => return refused_fields(refused.fields()),
+    };
+    let credentials = match (request.token, request.username, request.password) {
+        (Some(token), _, _) => Credentials::Token(token),
+        (None, Some(username), Some(password)) if !username.trim().is_empty() => {
+            Credentials::Login {
+                username: username.trim().to_owned(),
+                password,
+            }
+        }
+        _ => {
+            return problem(
+                StatusCode::BAD_REQUEST,
+                "missing-credentials",
+                "send a username and password, or a token",
+            );
+        }
+    };
+    let result = api
+        .music_assistant
+        .connect(
+            api.music_assistant_login.as_ref(),
+            api.music_assistant_probe.as_ref(),
+            &address,
+            credentials,
+        )
+        .await;
+    match result {
+        Ok(status) => no_store(Json(MusicAssistantDto::from(&status))),
+        Err(error) => connect_failed(&error),
+    }
+}
+
+fn connect_failed(error: &ConnectError) -> Response {
+    let reason = match error {
+        ConnectError::Login(LoginError::NoAnswer) | ConnectError::Test(TestError::NoAnswer) => {
+            "no-answer"
+        }
+        ConnectError::Login(LoginError::NotMusicAssistant)
+        | ConnectError::Test(TestError::NotMusicAssistant) => "not-music-assistant",
+        ConnectError::Login(LoginError::WrongCredentials) => "wrong-credentials",
+        ConnectError::Login(LoginError::NotAllowed) => "not-allowed",
+        ConnectError::Test(TestError::TokenRefused) => "token-refused",
+        ConnectError::Overtaken => {
+            return problem(StatusCode::CONFLICT, "overtaken", &error.to_string());
+        }
+        ConnectError::Storage(ChangeError::Storage(error)) => return storage_failed(error),
+        ConnectError::Storage(ChangeError::Refused(refused)) => {
+            return refused_fields(refused.fields());
+        }
+    };
+    problem(StatusCode::UNPROCESSABLE_ENTITY, reason, &error.to_string())
+}
+
+async fn disconnect_music_assistant(State(api): State<Api>, headers: HeaderMap) -> Response {
+    // No body to read, but the same rule as every change: JSON only.
+    let json = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.starts_with("application/json"));
+    if !json {
+        return StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response();
+    }
+    if let Err(denied) = logged_in(&api, &headers).await {
+        return denied.into_response();
+    }
+    let connection = Arc::clone(&api.music_assistant);
+    match blocking(move || connection.remove()).await {
+        Ok(status) => no_store(Json(MusicAssistantDto::from(&status))),
+        Err(ChangeError::Storage(error)) => storage_failed(&error),
+        Err(ChangeError::Refused(refused)) => refused_fields(refused.fields()),
+    }
+}
+
+async fn find_music_assistant_servers(State(api): State<Api>, headers: HeaderMap) -> Response {
+    if let Err(denied) = logged_in(&api, &headers).await {
+        return denied.into_response();
+    }
+    let servers = api
+        .music_assistant_discovery
+        .discover(api.discovery_wait)
+        .await;
+    no_store(Json(ServersDto {
+        servers: servers
+            .into_iter()
+            .map(|server| ServerDto {
+                name: server.name,
+                address: server.address.as_str().to_owned(),
+            })
+            .collect(),
+    }))
 }
 
 /// Why an admin request is refused before it starts.

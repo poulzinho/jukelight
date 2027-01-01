@@ -14,6 +14,7 @@ use jukelight_adapter_artwork::{ArtworkProxy, LogoFolder};
 use jukelight_adapter_bluos::{BluosProbe, MdnsDiscovery};
 use jukelight_adapter_fake::FakeDevice;
 use jukelight_adapter_http::{AdminApi, HttpConfig, admin_router, router_with_shutdown};
+use jukelight_adapter_music_assistant::{MdnsServerDiscovery, MusicAssistantClient};
 use jukelight_application::{
     AdminService, Clock, DeviceMonitor, DisplayController, MusicAssistantConnection, PlayerMonitor,
     SecretStore, SessionProvider, SystemClock,
@@ -104,6 +105,10 @@ pub async fn run(config: Config) -> Result<(), RunError> {
         probe: Arc::new(BluosProbe::new()),
         addresses: local_admin_addresses(config.http_port),
         discovery_wait: Duration::from_secs(5),
+        music_assistant,
+        music_assistant_login: Arc::new(MusicAssistantClient::new()),
+        music_assistant_probe: Arc::new(MusicAssistantClient::new()),
+        music_assistant_discovery: Arc::new(MdnsServerDiscovery),
     }));
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", config.http_port)).await?;
     tracing::info!(port = config.http_port, "serving the kiosk and API");
