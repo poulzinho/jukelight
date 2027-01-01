@@ -1,5 +1,11 @@
 import { vi } from 'vitest'
-import type { FoundPlayer, ProbedPlayer, Settings } from '../api.ts'
+import type {
+  FoundPlayer,
+  FoundServer,
+  MusicAssistantStatus,
+  ProbedPlayer,
+  Settings,
+} from '../api.ts'
 
 /** What the fake backend holds; tests read and change it. */
 export interface BackendState {
@@ -16,7 +22,22 @@ export interface BackendState {
   failing: string[]
   /** When set, a player test answers only once this settles. */
   probeGate?: Promise<void> | undefined
+  /** The stored Music Assistant connection, as the API shows it. */
+  musicAssistant: MusicAssistantStatus
+  servers: FoundServer[]
+  /** What a connect answers: the reason it fails, or `null` when it works. */
+  connectFails: (body: Record<string, unknown>) => string | null
+  /** Connect requests as sent, passwords and tokens included. */
+  connects: Record<string, unknown>[]
 }
+
+export const EXAMPLE_SERVERS: FoundServer[] = [
+  { name: 'Music Assistant', address: 'http://192.168.1.50:8095' },
+]
+
+/** The example password and token Music Assistant accepts. */
+export const MA_PASSWORD = 'example-ma-password'
+export const MA_TOKEN = 'example-pasted-token'
 
 export const EXAMPLE_PLAYERS: FoundPlayer[] = [
   { name: 'Example Kitchen Player', host: '192.168.1.41', port: 11000 },
@@ -53,6 +74,15 @@ export function fakeBackend(overrides: Partial<BackendState> = {}): BackendState
     settings: defaultSettings(),
     saved: [],
     failing: [],
+    musicAssistant: { address: null, token: 'not-set' },
+    servers: EXAMPLE_SERVERS,
+    connectFails: (body) =>
+      body.password === MA_PASSWORD || body.token === MA_TOKEN
+        ? null
+        : 'token' in body
+          ? 'token-refused'
+          : 'wrong-credentials',
+    connects: [],
     ...overrides,
   }
 
@@ -105,6 +135,25 @@ export function fakeBackend(overrides: Partial<BackendState> = {}): BackendState
             ? json(422, { reason: answer, error: answer })
             : json(200, answer)
         }
+        case 'GET /api/v1/admin/music-assistant':
+          return json(200, state.musicAssistant)
+        case 'GET /api/v1/admin/music-assistant/servers':
+          return json(200, { servers: state.servers })
+        case 'POST /api/v1/admin/music-assistant': {
+          state.connects.push(body)
+          if (!String(body.address ?? '').startsWith('http')) {
+            return json(422, {
+              errors: [{ field: 'address', message: 'an http:// or https:// address with a host' }],
+            })
+          }
+          const reason = state.connectFails(body)
+          if (reason) return json(422, { reason, error: reason })
+          state.musicAssistant = { address: String(body.address), token: 'set' }
+          return json(200, state.musicAssistant)
+        }
+        case 'DELETE /api/v1/admin/music-assistant':
+          state.musicAssistant = { address: null, token: 'not-set' }
+          return json(200, state.musicAssistant)
         case 'PUT /api/v1/admin/settings': {
           const grace = body.graceMinutes
           if (typeof grace === 'number' && grace > 1440) {

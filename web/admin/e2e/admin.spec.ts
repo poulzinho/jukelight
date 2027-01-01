@@ -35,7 +35,7 @@ test.describe.serial('fresh install: the wizard', () => {
 
   test('create the admin (the code filled in on this machine)', async ({ page }) => {
     await page.goto(`${backend.url}/admin`)
-    await expect(page.getByText('Step 1 of 2')).toBeVisible()
+    await expect(page.getByText('Step 1 of 3')).toBeVisible()
     await expect(page.getByText('Jukelight filled in the setup code')).toBeVisible()
     await expectNoSidewaysScroll(page)
     await screenshot(page, 'create-admin')
@@ -43,7 +43,7 @@ test.describe.serial('fresh install: the wizard', () => {
 
   test('choose the player: none found, a typed address that nothing answers', async ({ page }) => {
     await createAdmin(page, backend)
-    await expect(page.getByText('Step 2 of 2')).toBeVisible()
+    await expect(page.getByText('Step 2 of 3')).toBeVisible()
     // The search listens for 5 seconds; a test network has no player.
     await expect(page.getByText('No player found on the network')).toBeVisible({ timeout: 15_000 })
     await screenshot(page, 'player-step')

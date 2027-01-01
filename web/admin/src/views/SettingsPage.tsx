@@ -3,6 +3,7 @@ import { api, type PlayerAddress, type Settings } from '../api.ts'
 import { Button, Field, Notice, Page, RowInput, Section, Value } from '../components/ui.tsx'
 import { errorMessage, fieldErrors } from '../errors.ts'
 import { t } from '../messages/t.ts'
+import { MusicAssistantSection } from './MusicAssistantSection.tsx'
 import { PlayerPicker } from './PlayerPicker.tsx'
 
 interface NameRow {
@@ -193,6 +194,8 @@ export function SettingsPage({
               </Button>
             )}
           </Section>
+
+          <MusicAssistantSection />
 
           {/* Jukelight checks the values, so its reasons show by each field. */}
           <form onSubmit={save} noValidate>

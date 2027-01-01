@@ -41,8 +41,8 @@
 
 ## 3. The admin app, the docs and the acceptance (stack layer 3, DEV-79: admin app, docs, reference host)
 
-- [ ] 3.1 Add the Music Assistant routes to the admin app's fake backend (`src/test/backend.ts`) and `api.ts`. Then write failing component tests for "Music Assistant step", "Music Assistant skipped", "Done", "Not connected", "Connected", "Wrong password" (the password field is emptied) and "Unreadable token". Verify with `npm test` in `web/admin`.
-- [ ] 3.2 Build `views/MusicAssistant.tsx`: found servers, a typed address, log in or paste a token, and stale answers dropped. Add the optional wizard step ("Step N of 3") and the settings page section, with every text through `t()`. Extend the pseudo-locale test to the new view. Verify with the admin app's lint, typecheck and unit tests.
+- [x] 3.1 Add the Music Assistant routes to the admin app's fake backend (`src/test/backend.ts`) and `api.ts`. Then write failing component tests for "Music Assistant step", "Music Assistant skipped", "Done", "Not connected", "Connected", "Wrong password" (the password field is emptied) and "Unreadable token". Verify with `npm test` in `web/admin`.
+- [x] 3.2 Build `views/MusicAssistant.tsx`: found servers, a typed address, log in or paste a token, and stale answers dropped. Add the optional wizard step ("Step N of 3") and the settings page section, with every text through `t()`. Extend the pseudo-locale test to the new view. Verify with the admin app's lint, typecheck and unit tests.
 - [ ] 3.3 Extend the Playwright test of the wizard with the Music Assistant step, both connecting and skipping, against the fake backend. Verify with `npx playwright test` in `web/admin`.
 - [ ] 3.4 Update the docs:
   - README: the settings table, the Music Assistant section, the upgrade note.

@@ -7,6 +7,7 @@ import { ChoosePlayer } from './views/ChoosePlayer.tsx'
 import { CreateAdmin } from './views/CreateAdmin.tsx'
 import { Done } from './views/Done.tsx'
 import { Login } from './views/Login.tsx'
+import { MusicAssistantStep } from './views/MusicAssistantStep.tsx'
 import { SettingsPage } from './views/SettingsPage.tsx'
 
 type Loaded = { setup: Setup; username: string | null }
@@ -16,14 +17,18 @@ async function fetchLoaded(): Promise<Loaded> {
   return { setup, username }
 }
 
+/** Where the wizard is after the player was saved. */
+type AfterPlayer = 'music-assistant' | 'done' | null
+
 /**
  * Leads through setup in order, from the setup state: create the admin,
- * log in, choose the player; once Jukelight is set up, the settings.
+ * log in, choose the player, then optionally Music Assistant; once
+ * Jukelight is set up, the settings.
  */
 export default function App() {
   const [loaded, setLoaded] = useState<Loaded | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [justSetUp, setJustSetUp] = useState(false)
+  const [afterPlayer, setAfterPlayer] = useState<AfterPlayer>(null)
 
   const load = useCallback(() => {
     fetchLoaded().then(
@@ -64,12 +69,15 @@ export default function App() {
     return (
       <ChoosePlayer
         onSaved={() => {
-          setJustSetUp(true)
+          setAfterPlayer('music-assistant')
           load()
         }}
       />
     )
   }
-  if (justSetUp) return <Done onContinue={() => setJustSetUp(false)} />
+  if (afterPlayer === 'music-assistant') {
+    return <MusicAssistantStep onDone={() => setAfterPlayer('done')} />
+  }
+  if (afterPlayer === 'done') return <Done onContinue={() => setAfterPlayer(null)} />
   return <SettingsPage playerSet={setup.player} onLoggedOut={load} />
 }
