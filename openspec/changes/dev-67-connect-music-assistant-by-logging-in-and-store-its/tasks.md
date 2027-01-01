@@ -44,7 +44,7 @@
 - [x] 3.1 Add the Music Assistant routes to the admin app's fake backend (`src/test/backend.ts`) and `api.ts`. Then write failing component tests for "Music Assistant step", "Music Assistant skipped", "Done", "Not connected", "Connected", "Wrong password" (the password field is emptied) and "Unreadable token". Verify with `npm test` in `web/admin`.
 - [x] 3.2 Build `views/MusicAssistant.tsx`: found servers, a typed address, log in or paste a token, and stale answers dropped. Add the optional wizard step ("Step N of 3") and the settings page section, with every text through `t()`. Extend the pseudo-locale test to the new view. Verify with the admin app's lint, typecheck and unit tests.
 - [x] 3.3 Extend the Playwright tests with the Music Assistant step and section. They run against the real backend, with two local fakes in `e2e/fakes.ts`: a player that answers Jukelight's test, so the wizard reaches the step (then skipped), and a Music Assistant that serves the recorded answers from 2.1, so the settings page connects by login (after a refused one) and disconnects. The search steps accept either outcome, so the tests pass on a home network too. Verify with `npx playwright test` in `web/admin`.
-- [ ] 3.4 Update the docs:
+- [x] 3.4 Update the docs:
   - README: the settings table, the Music Assistant section, the upgrade note.
   - `.env.example`: `MA_URL` and `MA_TOKEN` under "imported once", and `JUKELIGHT_SECRET_KEY`.
   - `docs/reference-setup.md`: a dedicated non-admin Music Assistant user; the secret key and how to keep it apart from the database; that neither `jukelight.db` nor `secret.key` goes into a bug report; removing old "Jukelight" tokens.
