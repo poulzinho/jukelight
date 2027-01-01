@@ -37,7 +37,7 @@
 - [x] 2.8 CodeRabbit on #71: an answer whose body stalls past the timeout was reported as `not-music-assistant`, not `no-answer`. Report a timed-out body read as no answer, in every request. Test: headers at once, then a body that never ends, gives "no answer" when logging in and when testing.
 - [x] 2.9 CodeRabbit on #71: the disconnect route accepted any content type that starts with `application/json`, such as `application/jsonp`. Compare the whole media type, parameters such as `charset` allowed. Test: `application/jsonp` is refused and the connection stays.
 - [x] 2.10 CodeRabbit on #71: one `open()` of the test fake could let several held logins through. Use each permit up (`forget`), so each `open()` lets exactly one through.
-- [ ] 2.7 Verify the layer (as 1.10). Open the pull request and check that CI passes.
+- [x] 2.7 Verify the layer (as 1.10). Open the pull request and check that CI passes.
 
 ## 3. The admin app, the docs and the acceptance (stack layer 3, DEV-79: admin app, docs, reference host)
 
