@@ -368,8 +368,11 @@ impl MusicAssistantLogin for FakeMusicAssistant {
             .load(Ordering::SeqCst)
             .then(|| Arc::clone(&self.gate));
         async move {
-            if let Some(gate) = gate {
-                let _permit = gate.acquire().await;
+            // Each permit lets one login through: it is used up, not returned.
+            if let Some(gate) = gate
+                && let Ok(permit) = gate.acquire().await
+            {
+                permit.forget();
             }
             result
         }
