@@ -140,3 +140,27 @@ fn an_ipv6_address_is_stored_in_its_canonical_form() {
     assert_eq!(address.host(), "fd00::50");
     assert_eq!(address.as_str(), "http://[fd00::50]:8095");
 }
+
+/// Found in review (#70): URL parsers read a last label that is a number
+/// in any form (hexadecimal too) as part of an IPv4 address, so such a host
+/// must be a dotted decimal IPv4 address.
+#[test]
+fn hexadecimal_and_short_numeric_hosts_are_refused() {
+    for text in [
+        "http://0xc0a80132:8095",
+        "http://0XC0A80132:8095",
+        "http://192.168.1.0x32:8095",
+        "http://example.0x1:8095",
+        "http://3232235826:8095",
+        "http://192.168.306:8095",
+        "http://0x:8095",
+    ] {
+        assert_eq!(refused_reasons(text).len(), 1, "{text}");
+    }
+    for text in [
+        "http://0xexample.local:8095",
+        "http://music.example.com:8095",
+    ] {
+        assert!(MusicAssistantAddress::new(text).is_ok(), "{text}");
+    }
+}

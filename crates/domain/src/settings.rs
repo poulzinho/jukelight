@@ -296,12 +296,19 @@ impl MusicAssistantAddress {
     }
 }
 
-/// A host whose last label is all digits is meant as an IPv4 address, so
-/// it must be one (without leading zeros, which some parsers read as
-/// octal).
+/// URL parsers read a host whose last label is a number (all decimal
+/// digits, or `0x` and hexadecimal digits) as an IPv4 address, in forms such
+/// as `0xc0a80132` or `3232235826`. Such a host must be a dotted decimal
+/// IPv4 address (without leading zeros, which some parsers read as octal),
+/// so the stored host is the one the stream URLs show.
 fn numeric_host_is_ipv4(host: &str) -> bool {
     let last = host.trim_end_matches('.').rsplit('.').next().unwrap_or("");
-    !last.chars().all(|c| c.is_ascii_digit()) || host.parse::<std::net::Ipv4Addr>().is_ok()
+    let hexadecimal = last
+        .strip_prefix("0x")
+        .or_else(|| last.strip_prefix("0X"))
+        .is_some_and(|digits| digits.chars().all(|c| c.is_ascii_hexdigit()));
+    let decimal = last.chars().all(|c| c.is_ascii_digit());
+    !(hexadecimal || decimal) || host.parse::<std::net::Ipv4Addr>().is_ok()
 }
 
 /// Splits `host[:port]` (the host may be a bracketed IPv6 address). `None`
