@@ -7,8 +7,8 @@ use jukelight_domain::{MusicAssistantAddress, SettingsChange};
 use tokio::sync::watch;
 
 use crate::{
-    ChangeError, Secret, SecretName, SecretStore, SecretValue, SettingsService, SettingsWithSecret,
-    StorageError,
+    ChangeError, LoginError, MusicAssistantLogin, MusicAssistantProbe, Secret, SecretName,
+    SecretStore, SecretValue, SettingsService, SettingsWithSecret, StorageError, TestError,
 };
 
 const TOKEN: SecretName = SecretName::MusicAssistantToken;
@@ -37,6 +37,28 @@ pub struct Connection {
     pub token: Secret,
 }
 
+/// How the admin connects: by logging in once, or with a pasted token.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Credentials {
+    Login { username: String, password: Secret },
+    Token(Secret),
+}
+
+/// Why connecting stored nothing.
+#[derive(Debug, thiserror::Error)]
+pub enum ConnectError {
+    #[error(transparent)]
+    Login(#[from] LoginError),
+    #[error(transparent)]
+    Test(#[from] TestError),
+    #[error(transparent)]
+    Storage(#[from] ChangeError),
+    /// The connection changed while Music Assistant was being asked; the
+    /// later change stands.
+    #[error("the Music Assistant connection changed meanwhile")]
+    Overtaken,
+}
+
 /// Keeps the address and the token together, and announces the usable
 /// connection, so the provider can follow every change.
 pub struct MusicAssistantConnection {
@@ -44,7 +66,8 @@ pub struct MusicAssistantConnection {
     secrets: Arc<dyn SecretStore>,
     store: Arc<dyn SettingsWithSecret>,
     connection: watch::Sender<Option<Connection>>,
-    changing: Mutex<()>,
+    /// Counts stored changes, so a connect knows whether one overtook it.
+    changing: Mutex<u64>,
 }
 
 impl MusicAssistantConnection {
@@ -64,7 +87,7 @@ impl MusicAssistantConnection {
             secrets,
             store,
             connection: watch::Sender::new(connection),
-            changing: Mutex::new(()),
+            changing: Mutex::new(0),
         })
     }
 
@@ -82,6 +105,32 @@ impl MusicAssistantConnection {
     /// The usable connection now and after every change; `None` without.
     pub fn subscribe(&self) -> watch::Receiver<Option<Connection>> {
         self.connection.subscribe()
+    }
+
+    /// Gets a token (by logging in, or the pasted one), tests it, and stores
+    /// it with the address. Stores nothing when any step fails, or when the
+    /// connection changed while Music Assistant was being asked.
+    pub async fn connect(
+        &self,
+        login: &dyn MusicAssistantLogin,
+        probe: &dyn MusicAssistantProbe,
+        address: &MusicAssistantAddress,
+        credentials: Credentials,
+    ) -> Result<ConnectionStatus, ConnectError> {
+        let started = *self.changing.lock().unwrap_or_else(PoisonError::into_inner);
+        let token = match credentials {
+            Credentials::Login { username, password } => {
+                login.create_token(address, &username, &password).await?
+            }
+            Credentials::Token(token) => token,
+        };
+        probe.test(address, &token).await?;
+        let next = Some(Connection {
+            address: address.clone(),
+            token,
+        });
+        self.write_if(next, Some(started))?
+            .ok_or(ConnectError::Overtaken)
     }
 
     /// Stores a tested connection: the address and the token in one write,
@@ -103,7 +152,21 @@ impl MusicAssistantConnection {
     }
 
     fn write(&self, next: Option<Connection>) -> Result<ConnectionStatus, ChangeError> {
-        let _changing = self.changing.lock().unwrap_or_else(PoisonError::into_inner);
+        self.write_if(next, None)?
+            .ok_or_else(|| unreachable!("an unconditional write always happens"))
+    }
+
+    /// Writes `next` unless a change was stored since `unchanged_since`;
+    /// `None` when one was.
+    fn write_if(
+        &self,
+        next: Option<Connection>,
+        unchanged_since: Option<u64>,
+    ) -> Result<Option<ConnectionStatus>, ChangeError> {
+        let mut changes = self.changing.lock().unwrap_or_else(PoisonError::into_inner);
+        if unchanged_since.is_some_and(|since| since != *changes) {
+            return Ok(None);
+        }
         let change = SettingsChange {
             music_assistant: Some(next.as_ref().map(|c| c.address.as_str().to_owned())),
             ..SettingsChange::default()
@@ -111,7 +174,8 @@ impl MusicAssistantConnection {
         let token = next.as_ref().map(|c| &c.token);
         self.settings
             .change_with_secret(change, self.store.as_ref(), TOKEN, token)?;
+        *changes += 1;
         self.connection.send_replace(next);
-        Ok(self.status()?)
+        Ok(Some(self.status()?))
     }
 }

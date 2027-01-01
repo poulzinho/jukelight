@@ -17,7 +17,9 @@ pub use admin::{
 pub use arbiter::arbitrate;
 pub use display::{DisplayController, DisplayHandle};
 pub use monitor::{DeviceSlot, PlayerHandle, PlayerMonitor, ProviderSlot};
-pub use music_assistant::{Connection, ConnectionStatus, MusicAssistantConnection, TokenState};
+pub use music_assistant::{
+    ConnectError, Connection, ConnectionStatus, Credentials, MusicAssistantConnection, TokenState,
+};
 pub use names::SpeakerNames;
 pub use ports::{
     AdminAccount, AdminRepository, AdminSession, ArtworkError, ArtworkId, ArtworkSize,
