@@ -21,9 +21,10 @@ pub use music_assistant::{Connection, ConnectionStatus, MusicAssistantConnection
 pub use names::SpeakerNames;
 pub use ports::{
     AdminAccount, AdminRepository, AdminSession, ArtworkError, ArtworkId, ArtworkSize,
-    ArtworkSource, BrandLogos, Clock, DeviceMonitor, FoundPlayer, Image, NewSession,
-    PlayerDiscovery, PlayerProbe, ProbeError, ProbedPlayer, Secret, SecretName, SecretStore,
-    SecretValue, SessionProvider, SettingsRepository, SettingsWithSecret, StorageError,
-    SystemClock,
+    ArtworkSource, BrandLogos, Clock, DeviceMonitor, FoundPlayer, FoundServer, Image, LoginError,
+    MusicAssistantDiscovery, MusicAssistantLogin, MusicAssistantProbe, NewSession, PlayerDiscovery,
+    PlayerProbe, ProbeError, ProbedPlayer, Secret, SecretName, SecretStore, SecretValue,
+    ServerInfo, SessionProvider, SettingsRepository, SettingsWithSecret, StorageError, SystemClock,
+    TestError,
 };
 pub use settings::{ChangeError, Opened, SettingsService};
