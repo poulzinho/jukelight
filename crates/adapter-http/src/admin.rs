@@ -562,7 +562,8 @@ async fn disconnect_music_assistant(State(api): State<Api>, headers: HeaderMap) 
     let json = headers
         .get(header::CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())
-        .is_some_and(|value| value.starts_with("application/json"));
+        .and_then(|value| value.split(';').next())
+        .is_some_and(|media_type| media_type.trim().eq_ignore_ascii_case("application/json"));
     if !json {
         return StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response();
     }

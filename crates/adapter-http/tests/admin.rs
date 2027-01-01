@@ -1076,4 +1076,42 @@ mod music_assistant {
             json!({"servers": [{"name": "Music Assistant", "address": URL}]})
         );
     }
+
+    /// Found in review (#71): the whole media type counts, not its start.
+    #[tokio::test]
+    async fn disconnect_needs_exactly_json() {
+        let fixture = fixture();
+        let session = create_admin(&fixture).await;
+        send(
+            &fixture.api,
+            PHONE,
+            json_request("POST", PATH, Some(&session), &login_body()),
+        )
+        .await;
+        let disconnect = |content_type: &str| {
+            Request::builder()
+                .method("DELETE")
+                .uri(PATH)
+                .header(header::COOKIE, format!("jukelight_session={session}"))
+                .header(header::CONTENT_TYPE, content_type)
+                .body(Body::from("{}"))
+                .unwrap()
+        };
+
+        let refused = send(&fixture.api, PHONE, disconnect("application/jsonp")).await;
+        assert_eq!(refused.status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+        assert!(
+            fixture.settings.current().music_assistant().is_some(),
+            "still connected"
+        );
+
+        let accepted = send(
+            &fixture.api,
+            PHONE,
+            disconnect("Application/JSON; charset=utf-8"),
+        )
+        .await;
+        assert_eq!(accepted.status, StatusCode::OK, "{}", accepted.body);
+        assert_eq!(fixture.settings.current().music_assistant(), None);
+    }
 }
