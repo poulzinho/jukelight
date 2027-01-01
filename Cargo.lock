@@ -1077,6 +1077,7 @@ dependencies = [
  "futures",
  "jukelight-application",
  "jukelight-domain",
+ "mdns-sd",
  "regex",
  "reqwest",
  "serde",
