@@ -64,7 +64,10 @@ See proposal.md for why. The current state this design builds on:
 
 ### 4. The Music Assistant address joins the settings; document version 2
 
-- **Domain:** `Settings` gains `music_assistant: Option<MusicAssistantAddress>`. The address is a validated `http`/`https` URL with a host and no user info; the checks move from `ClaimRule::new` into `domain`, and the adapter keeps using them. `SettingsChange` gains `music_assistant: Option<Option<…>>`.
+- **Domain:**
+  - `Settings` gains `music_assistant: Option<MusicAssistantAddress>`, and `SettingsChange` gains `music_assistant: Option<Option<…>>`.
+  - The address is an `http` or `https` URL with a host. It has no user name or password.
+  - The checks move from `ClaimRule::new` into `domain`. The adapter uses the checked address.
 - **SQLite:** `DOCUMENT_VERSION` becomes 2 with a `musicAssistant` field. A version 1 document still loads (as "no Music Assistant connection"), and its version is the trigger for the one-time import (decision 5). Saving always writes version 2.
 - **Settings API:** the address isn't part of `SettingsDto` or `SettingsChangeDto`. It changes only through the Music Assistant routes (decision 7), because an address without a tested token makes no sense.
 - **Alternatives:** keeping the address in the secrets table. Rejected: it isn't secret, and the claim rule needs it next to the other settings.

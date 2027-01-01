@@ -20,7 +20,10 @@
 - [x] 1.19 CodeRabbit on #70: design.md didn't record the alternatives for decision 8, the exception for Music Assistant names in `domain` and `application`, or that the key loads after the data folder check (so a missing folder is still reported as `DATA_DIR`). Record all three, in design.md and in `.coderabbit.yaml` for the names, and correct task 1.5.
 - [x] 1.20 CodeRabbit on #70: design.md said `jukelight.db` may be shared in a bug report, but it holds the admin's password hash, addresses and speaker names. Say that neither `jukelight.db` nor `secret.key` may be shared.
 - [x] 1.21 CodeRabbit on #70: long task entries and passive sentences in the specs. Split the long tasks into short sentences, and name the actor in the admin API, logging in and import requirements.
-- [x] 1.10 Verify the layer: `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `cargo deny check`, and the kiosk's and admin app's lint, typecheck and tests. Open the pull request and check that CI passes.
+- [x] 1.22 CodeRabbit on #70, after 1.15: there was no test of the race itself. Change only the stored address through the settings, let the supervisor run, and check that it builds no provider for that address, so the new server never gets the old token.
+- [x] 1.23 CodeRabbit on #70, after 1.12: `http://0xc0a80132:8095` was accepted, and URL parsers read that host as `192.168.1.50`. Refuse a host whose last label is a number in any form (decimal, or hexadecimal with `0x`) unless the whole host is a dotted decimal IPv4 address. Test: hexadecimal and short numeric forms are refused.
+- [x] 1.24 CodeRabbit on #70, after 1.21: the "Domain" point of design decision 4 is still one long sentence. Split it.
+- [ ] 1.10 Verify the layer: `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `cargo deny check`, and the kiosk's and admin app's lint, typecheck and tests. Open the pull request and check that CI passes.
 
 ## 2. Logging in, finding servers and the admin API (stack layer 2, DEV-78: application, Music Assistant adapter, HTTP, app)
 
