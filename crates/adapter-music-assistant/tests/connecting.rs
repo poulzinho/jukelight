@@ -186,4 +186,28 @@ mod testing_a_connection {
     fn the_timeout_is_5_seconds() {
         assert_eq!(MusicAssistantClient::TIMEOUT, Duration::from_secs(5));
     }
+
+    /// Found in review (#71): a body that stalls past the timeout is no
+    /// answer, not something else answering.
+    #[tokio::test]
+    async fn a_stalled_body_counts_as_no_answer() {
+        let server = AuthServer::start(Behaviour {
+            stall_body: true,
+            ..Behaviour::default()
+        })
+        .await;
+        let client = MusicAssistantClient::with_timeout(Duration::from_millis(200));
+        assert_eq!(
+            client
+                .test(&server.address, &Secret::new(LONG_LIVED_TOKEN))
+                .await,
+            Err(TestError::NoAnswer)
+        );
+        assert_eq!(
+            client
+                .create_token(&server.address, USERNAME, &Secret::new(PASSWORD))
+                .await,
+            Err(LoginError::NoAnswer)
+        );
+    }
 }

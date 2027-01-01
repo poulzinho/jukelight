@@ -33,6 +33,16 @@ enum Failure {
     Status(StatusCode),
 }
 
+/// A body that couldn't be read: no answer when it timed out, otherwise
+/// not what Music Assistant sends.
+fn body_failure(error: &reqwest::Error) -> Failure {
+    if error.is_timeout() {
+        Failure::NoAnswer
+    } else {
+        Failure::NotMusicAssistant
+    }
+}
+
 #[derive(Deserialize)]
 struct Info {
     server_version: String,
@@ -73,7 +83,7 @@ impl MusicAssistantClient {
         let info: Info = response
             .json()
             .await
-            .map_err(|_| Failure::NotMusicAssistant)?;
+            .map_err(|error| body_failure(&error))?;
         Ok(ServerInfo {
             version: info.server_version,
         })
@@ -98,7 +108,7 @@ impl MusicAssistantClient {
                 let answer: LoginAnswer = response
                     .json()
                     .await
-                    .map_err(|_| Failure::NotMusicAssistant)?;
+                    .map_err(|error| body_failure(&error))?;
                 Ok(Secret::new(answer.token))
             }
             status => Err(Failure::Status(status)),
@@ -120,10 +130,7 @@ impl MusicAssistantClient {
             .await
             .map_err(|_| Failure::NoAnswer)?;
         match response.status() {
-            StatusCode::OK => response
-                .json()
-                .await
-                .map_err(|_| Failure::NotMusicAssistant),
+            StatusCode::OK => response.json().await.map_err(|error| body_failure(&error)),
             status => Err(Failure::Status(status)),
         }
     }

@@ -32,6 +32,8 @@ pub struct Behaviour {
     pub delay: Option<Duration>,
     /// Redirects every request to this address.
     pub redirect_to: Option<String>,
+    /// Sends the headers of an answer at once, then a body that never ends.
+    pub stall_body: bool,
 }
 
 /// One request: the path, the bearer token and the JSON body.
@@ -77,6 +79,17 @@ fn bearer(headers: &HeaderMap) -> Option<String> {
 async fn prelude(shared: &Shared) -> Option<Response> {
     if let Some(delay) = shared.behaviour.delay {
         tokio::time::sleep(delay).await;
+    }
+    if shared.behaviour.stall_body {
+        let never = futures::stream::pending::<Result<axum::body::Bytes, std::io::Error>>();
+        return Some(
+            (
+                StatusCode::OK,
+                [(header::CONTENT_TYPE, "application/json")],
+                axum::body::Body::from_stream(never),
+            )
+                .into_response(),
+        );
     }
     if let Some(to) = &shared.behaviour.redirect_to {
         return Some((StatusCode::FOUND, [(header::LOCATION, to.clone())]).into_response());
