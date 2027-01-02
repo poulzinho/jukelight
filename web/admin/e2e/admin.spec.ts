@@ -122,11 +122,11 @@ test.describe.serial('settings', () => {
     await page.getByRole('button', { name: 'Log in' }).click()
     const grace = page.getByLabel('Grace period')
     await grace.fill('2000')
-    await page.getByRole('button', { name: 'Save' }).click()
+    await page.getByRole('button', { name: 'Save', exact: true }).click()
     await expect(page.getByText('expected whole minutes from 0 to 1440')).toBeVisible()
     await screenshot(page, 'settings-refused')
     await grace.fill('5')
-    await page.getByRole('button', { name: 'Save' }).click()
+    await page.getByRole('button', { name: 'Save', exact: true }).click()
     await expect(page.getByText('Saved.')).toBeVisible()
   })
 
@@ -159,5 +159,39 @@ test.describe.serial('settings', () => {
     } finally {
       await musicAssistant.stop()
     }
+  })
+
+  test('the smart plug and the display agent', async ({ page }) => {
+    await logIn(page, backend)
+    const plug = page.locator('section', { has: page.getByRole('heading', { name: 'Smart plug' }) })
+    await expect(plug.getByText('No plug is set.')).toBeVisible()
+    // Jukelight tests a plug on port 80; nothing listens there on a test
+    // machine, so the test finds nothing.
+    await plug.getByLabel('Plug address').fill('127.0.0.1')
+    await plug.getByRole('button', { name: 'Test' }).click()
+    await expect(plug.getByText('Nothing answers at 127.0.0.1.')).toBeVisible()
+    await plug.getByLabel('Plug password').fill('example-plug-password')
+    await plug.getByRole('button', { name: 'Save the plug' }).click()
+    await expect(plug.getByText('Password set')).toBeVisible()
+    await expect(plug.getByLabel('Plug password')).toHaveValue('')
+
+    const agent = page.locator('section', { has: page.getByRole('heading', { name: 'Display agent' }) })
+    await agent.getByRole('button', { name: 'Create a token' }).click()
+    const line = agent.getByLabel('The line for the host')
+    await expect(line).toHaveValue(/^JUKELIGHT_AGENT_TOKEN=[0-9a-f]{64}$/)
+    await expectNoSidewaysScroll(page)
+    await screenshot(page, 'plug-and-agent')
+
+    // The agent endpoint gives the plug only with that token.
+    const token = (await line.inputValue()).split('=')[1]
+    const answer = await fetch(`${backend.url.replace('127.0.0.1', 'localhost')}/api/v1/agent/plug`, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+    expect(answer.status).toBe(200)
+    expect(await answer.text()).toMatch(/^kind shelly\naddress 127\.0\.0\.1\npassword-base64 /)
+
+    await page.reload()
+    await expect(agent.getByText(/An agent token exists, created/)).toBeVisible()
+    await expect(agent.getByLabel('The line for the host')).toHaveCount(0)
   })
 })

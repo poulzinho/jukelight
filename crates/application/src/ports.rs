@@ -3,8 +3,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use futures::future::BoxFuture;
 use futures::stream::BoxStream;
 use jukelight_domain::{
-    ArtworkRef, Brand, Content, DeviceSnapshot, MusicAssistantAddress, PlayerAddress, Settings,
-    Timestamp,
+    ArtworkRef, Brand, Content, DeviceSnapshot, MusicAssistantAddress, PlayerAddress, PlugAddress,
+    Settings, Timestamp,
 };
 
 /// Follows one device and reports what it is doing.
@@ -292,6 +292,32 @@ pub trait SettingsWithSecret: Send + Sync + 'static {
         name: SecretName,
         secret: Option<&Secret>,
     ) -> Result<(), StorageError>;
+}
+
+/// A plug that answered a test: a Shelly of generation 2 or later.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProbedPlug {
+    pub generation: u32,
+    pub model: String,
+    /// Whether the plug asks for a password.
+    pub authentication: bool,
+}
+
+/// Why a plug's address doesn't do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum PlugProbeError {
+    #[error("nothing answers at this address")]
+    NoAnswer,
+    #[error("the answer isn't from a Shelly")]
+    NotAShelly,
+    #[error("a Shelly of generation 1 answers, which isn't supported")]
+    ShellyGen1,
+}
+
+/// Tests a plug's address without switching it and without its password.
+pub trait PlugProbe: Send + Sync + 'static {
+    fn test(&self, address: &PlugAddress)
+    -> BoxFuture<'static, Result<ProbedPlug, PlugProbeError>>;
 }
 
 /// The display agent's token as stored: its SHA-256 hash, never the token.

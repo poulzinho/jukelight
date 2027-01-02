@@ -22,8 +22,8 @@ use jukelight_application::testing::{
 };
 use jukelight_application::{
     AdminService, AgentTokens, FoundPlayer, FoundServer, MusicAssistantConnection,
-    MusicAssistantDiscovery, PlayerDiscovery, PlayerProbe, PlugSettings, ProbeError, ProbedPlayer,
-    SecretStore, SettingsService,
+    MusicAssistantDiscovery, PlayerDiscovery, PlayerProbe, PlugProbe, PlugProbeError, PlugSettings,
+    ProbeError, ProbedPlayer, ProbedPlug, SecretStore, SettingsService,
 };
 use jukelight_domain::{MusicAssistantAddress, PlayerAddress, Settings};
 use serde_json::{Value, json};
@@ -95,6 +95,29 @@ impl MusicAssistantDiscovery for OneServer {
     }
 }
 
+/// Plugs by address: a Gen 3 with authentication at .60, a Gen 1 at .61,
+/// something else at .62, nothing elsewhere.
+struct TestPlugProbe;
+
+impl PlugProbe for TestPlugProbe {
+    fn test(
+        &self,
+        address: &jukelight_domain::PlugAddress,
+    ) -> BoxFuture<'static, Result<ProbedPlug, PlugProbeError>> {
+        let result = match address.host() {
+            "192.168.1.60" => Ok(ProbedPlug {
+                generation: 3,
+                model: "S3PL-30110EU".into(),
+                authentication: true,
+            }),
+            "192.168.1.61" => Err(PlugProbeError::ShellyGen1),
+            "192.168.1.62" => Err(PlugProbeError::NotAShelly),
+            _ => Err(PlugProbeError::NoAnswer),
+        };
+        async move { result }.boxed()
+    }
+}
+
 struct Fixture {
     api: Router,
     settings: Arc<SettingsService>,
@@ -158,6 +181,7 @@ fn fixture() -> Fixture {
         music_assistant_discovery: Arc::new(OneServer),
         plug: Arc::clone(&plug),
         agent_tokens: Arc::clone(&agent_tokens),
+        plug_probe: Arc::new(TestPlugProbe),
     });
     Fixture {
         api,
@@ -1253,5 +1277,240 @@ mod agent_plug {
                 "the password: {body}"
             );
         }
+    }
+}
+
+mod plug_routes {
+    //! Spec: administration, "Admin API" (the plug and the agent token).
+
+    use super::*;
+    use jukelight_application::{Secret, SecretName, SecretValue};
+
+    const PLUG: &str = "/api/v1/admin/plug";
+    const TOKEN: &str = "/api/v1/admin/agent-token";
+
+    fn store(session: &str, body: &Value) -> Request<Body> {
+        json_request("PUT", PLUG, Some(session), body)
+    }
+
+    fn with_password() -> Value {
+        json!({"kind": "shelly", "address": "192.168.1.60", "password": "example-plug-password"})
+    }
+
+    #[tokio::test]
+    async fn without_a_session_nothing_is_answered() {
+        let fixture = fixture();
+        for request in [
+            get(PLUG, None),
+            json_request("PUT", PLUG, None, &with_password()),
+            json_request("DELETE", PLUG, None, &json!({})),
+            json_request(
+                "POST",
+                &format!("{PLUG}/test"),
+                None,
+                &json!({"address": "192.168.1.60"}),
+            ),
+            get(TOKEN, None),
+            json_request("POST", TOKEN, None, &json!({})),
+        ] {
+            let response = send(&fixture.api, PHONE, request).await;
+            assert_eq!(
+                response.status,
+                StatusCode::UNAUTHORIZED,
+                "{}",
+                response.body
+            );
+        }
+        assert_eq!(fixture.agent_tokens.status().unwrap(), None);
+        assert_eq!(fixture.settings.current().plug(), None);
+    }
+
+    #[tokio::test]
+    async fn no_plug_at_first() {
+        let fixture = fixture();
+        let session = create_admin(&fixture).await;
+        let response = send(&fixture.api, PHONE, get(PLUG, Some(&session))).await;
+        assert_eq!(response.status, StatusCode::OK);
+        assert_eq!(
+            response.body,
+            json!({"kind": null, "address": null, "password": "not-set"})
+        );
+    }
+
+    #[tokio::test]
+    async fn store_the_plug() {
+        let fixture = fixture();
+        let session = create_admin(&fixture).await;
+        let response = send(&fixture.api, PHONE, store(&session, &with_password())).await;
+        assert_eq!(response.status, StatusCode::OK, "{}", response.body);
+        assert_eq!(
+            response.body,
+            json!({"kind": "shelly", "address": "192.168.1.60", "password": "set"})
+        );
+        assert_eq!(response.cache.as_deref(), Some("no-store"));
+        let read = send(&fixture.api, PHONE, get(PLUG, Some(&session))).await;
+        assert!(!read.body.to_string().contains("example-plug-password"));
+    }
+
+    #[tokio::test]
+    async fn change_the_plugs_address_only() {
+        let fixture = fixture();
+        let session = create_admin(&fixture).await;
+        send(&fixture.api, PHONE, store(&session, &with_password())).await;
+        for body in [
+            json!({"kind": "shelly", "address": "192.168.1.61"}),
+            json!({"kind": "shelly", "address": "192.168.1.61", "password": ""}),
+        ] {
+            let response = send(&fixture.api, PHONE, store(&session, &body)).await;
+            assert_eq!(response.body["address"], "192.168.1.61");
+            assert_eq!(response.body["password"], "set");
+        }
+        assert_eq!(
+            fixture.secrets.get(SecretName::PlugPassword).unwrap(),
+            SecretValue::Set(Secret::new("example-plug-password"))
+        );
+    }
+
+    #[tokio::test]
+    async fn an_invalid_address_or_kind_is_refused() {
+        let fixture = fixture();
+        let session = create_admin(&fixture).await;
+        let address = send(
+            &fixture.api,
+            PHONE,
+            store(
+                &session,
+                &json!({"kind": "shelly", "address": "192.168.1.60:80"}),
+            ),
+        )
+        .await;
+        assert_eq!(address.status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(address.body["errors"][0]["field"], "address");
+        let kind = send(
+            &fixture.api,
+            PHONE,
+            store(
+                &session,
+                &json!({"kind": "other", "address": "192.168.1.60"}),
+            ),
+        )
+        .await;
+        assert_eq!(kind.status, StatusCode::BAD_REQUEST);
+        assert_eq!(kind.body["reason"], "unknown-kind");
+        assert_eq!(fixture.settings.current().plug(), None);
+    }
+
+    #[tokio::test]
+    async fn remove_the_plug() {
+        let fixture = fixture();
+        let session = create_admin(&fixture).await;
+        send(&fixture.api, PHONE, store(&session, &with_password())).await;
+        let response = send(
+            &fixture.api,
+            PHONE,
+            json_request("DELETE", PLUG, Some(&session), &json!({})),
+        )
+        .await;
+        assert_eq!(response.status, StatusCode::OK, "{}", response.body);
+        assert_eq!(
+            response.body,
+            json!({"kind": null, "address": null, "password": "not-set"})
+        );
+    }
+
+    #[tokio::test]
+    async fn test_a_plug() {
+        let fixture = fixture();
+        let session = create_admin(&fixture).await;
+        let test = |address: &str| {
+            json_request(
+                "POST",
+                &format!("{PLUG}/test"),
+                Some(&session),
+                &json!({"address": address}),
+            )
+        };
+        let gen3 = send(&fixture.api, PHONE, test("192.168.1.60")).await;
+        assert_eq!(gen3.status, StatusCode::OK);
+        assert_eq!(
+            gen3.body,
+            json!({"generation": 3, "model": "S3PL-30110EU", "authentication": true})
+        );
+        for (address, reason) in [
+            ("192.168.1.61", "shelly-gen-1"),
+            ("192.168.1.62", "not-a-shelly"),
+            ("192.168.1.99", "no-answer"),
+        ] {
+            let response = send(&fixture.api, PHONE, test(address)).await;
+            assert_eq!(
+                response.status,
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "{address}"
+            );
+            assert_eq!(response.body["reason"], reason, "{address}");
+        }
+        let invalid = send(&fixture.api, PHONE, test("http://192.168.1.60")).await;
+        assert_eq!(invalid.body["errors"][0]["field"], "address");
+    }
+
+    #[tokio::test]
+    async fn changes_must_send_json() {
+        let fixture = fixture();
+        let session = create_admin(&fixture).await;
+        for (method, path) in [("PUT", PLUG), ("DELETE", PLUG), ("POST", TOKEN)] {
+            let request = Request::builder()
+                .method(method)
+                .uri(path)
+                .header(header::COOKIE, format!("jukelight_session={session}"))
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from("kind=shelly&address=192.168.1.60"))
+                .unwrap();
+            let response = send(&fixture.api, PHONE, request).await;
+            assert_eq!(
+                response.status,
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                "{method} {path}"
+            );
+        }
+        assert_eq!(fixture.agent_tokens.status().unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn create_the_agent_token() {
+        let fixture = fixture();
+        let session = create_admin(&fixture).await;
+        let before = send(&fixture.api, PHONE, get(TOKEN, Some(&session))).await;
+        assert_eq!(before.body, json!({"exists": false, "createdAt": null}));
+
+        let first = send(
+            &fixture.api,
+            PHONE,
+            json_request("POST", TOKEN, Some(&session), &json!({})),
+        )
+        .await;
+        assert_eq!(first.status, StatusCode::CREATED, "{}", first.body);
+        assert_eq!(first.cache.as_deref(), Some("no-store"));
+        let token = first.body["token"].as_str().unwrap().to_owned();
+        assert_eq!(token.len(), 64);
+        assert!(fixture.agent_tokens.check(&token).unwrap());
+
+        let read = send(&fixture.api, PHONE, get(TOKEN, Some(&session))).await;
+        assert_eq!(read.body["exists"], true);
+        assert_eq!(read.body["createdAt"], first.body["createdAt"]);
+        assert!(
+            !read.body.to_string().contains(&token),
+            "the token shows only once"
+        );
+
+        send(
+            &fixture.api,
+            PHONE,
+            json_request("POST", TOKEN, Some(&session), &json!({})),
+        )
+        .await;
+        assert!(
+            !fixture.agent_tokens.check(&token).unwrap(),
+            "an earlier token no longer works"
+        );
     }
 }

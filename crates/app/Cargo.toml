@@ -21,6 +21,7 @@ jukelight-adapter-bluos.workspace = true
 jukelight-adapter-fake.workspace = true
 jukelight-adapter-http.workspace = true
 jukelight-adapter-music-assistant.workspace = true
+jukelight-adapter-shelly.workspace = true
 jukelight-adapter-sqlite.workspace = true
 jukelight-application.workspace = true
 jukelight-domain.workspace = true

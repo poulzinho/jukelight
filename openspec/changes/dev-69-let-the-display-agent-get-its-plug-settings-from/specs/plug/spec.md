@@ -15,8 +15,8 @@ is on), a Shelly of generation 1 (not supported), not a Shelly, or no
 answer.
 
 #### Scenario: A Shelly Gen 3 with authentication
-- **WHEN** the address answers `/shelly` with `"gen": 3`, the model "S3PL-00112EU" and `"auth_en": true`
-- **THEN** the result is a Shelly of generation 3, model "S3PL-00112EU", with its authentication on
+- **WHEN** the address answers `/shelly` with `"gen": 3`, the model "S3PL-30110EU" and `"auth_en": true`
+- **THEN** the result is a Shelly of generation 3, model "S3PL-30110EU", with its authentication on
 
 #### Scenario: A Shelly Gen 1
 - **WHEN** the address answers `/shelly` without `gen`, as generation 1 does

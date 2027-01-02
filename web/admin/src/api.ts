@@ -60,6 +60,31 @@ export type MusicAssistantConnect =
   | { address: string; username: string; password: string }
   | { address: string; token: string }
 
+/** The smart plug; never its password. */
+export interface PlugStatus {
+  kind: 'shelly' | null
+  address: string | null
+  password: TokenState
+}
+
+/** A plug that answered a test. */
+export interface ProbedPlug {
+  generation: number
+  model: string
+  authentication: boolean
+}
+
+export interface AgentTokenStatus {
+  exists: boolean
+  createdAt: number | null
+}
+
+/** The only answer that ever holds the agent token. */
+export interface NewAgentToken {
+  token: string
+  createdAt: number
+}
+
 export interface FieldError {
   field: string
   message: string
@@ -153,4 +178,16 @@ export const api = {
     request<MusicAssistantStatus>('POST', '/api/v1/admin/music-assistant', connect),
   disconnectMusicAssistant: () =>
     request<MusicAssistantStatus>('DELETE', '/api/v1/admin/music-assistant', {}),
+  plug: () => request<PlugStatus>('GET', '/api/v1/admin/plug'),
+  /** Without a password, the stored one stays. */
+  storePlug: (address: string, password?: string) =>
+    request<PlugStatus>('PUT', '/api/v1/admin/plug', {
+      kind: 'shelly',
+      address,
+      ...(password ? { password } : {}),
+    }),
+  removePlug: () => request<PlugStatus>('DELETE', '/api/v1/admin/plug', {}),
+  testPlug: (address: string) => request<ProbedPlug>('POST', '/api/v1/admin/plug/test', { address }),
+  agentToken: () => request<AgentTokenStatus>('GET', '/api/v1/admin/agent-token'),
+  createAgentToken: () => request<NewAgentToken>('POST', '/api/v1/admin/agent-token', {}),
 }

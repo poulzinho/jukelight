@@ -17,6 +17,7 @@ jukelight-adapter-fake = { path = "crates/adapter-fake" }
 jukelight-adapter-artwork = { path = "crates/adapter-artwork" }
 jukelight-adapter-http = { path = "crates/adapter-http" }
 jukelight-adapter-music-assistant = { path = "crates/adapter-music-assistant" }
+jukelight-adapter-shelly = { path = "crates/adapter-shelly" }
 jukelight-adapter-sqlite = { path = "crates/adapter-sqlite" }
 
 [workspace.lints.rust]

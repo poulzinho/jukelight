@@ -20,10 +20,12 @@ use jukelight_application::{
     MusicAssistantLogin, MusicAssistantProbe, NewAdmin, PlayerDiscovery, PlayerProbe, PlugSettings,
     ProbeError, Secret, Session, SettingsService, SetupState, StorageError, TestError, TokenState,
 };
+use jukelight_application::{PlugProbe, PlugProbeError, PlugStatus};
 use jukelight_domain::{
     DEFAULT_PLAYER_PORT, MusicAssistantAddress, PlayerAddress, RefusedField, SettingField,
     Settings, SettingsChange,
 };
+use jukelight_domain::{PlugAddress, PlugKind};
 use rust_embed::RustEmbed;
 use serde::{Deserialize, Deserializer, Serialize};
 
@@ -55,6 +57,8 @@ pub struct AdminApi {
     pub plug: Arc<PlugSettings>,
     /// The display agent's token.
     pub agent_tokens: Arc<AgentTokens>,
+    /// Tests a plug's address.
+    pub plug_probe: Arc<dyn PlugProbe>,
 }
 
 type Api = Arc<AdminApi>;
@@ -84,6 +88,15 @@ pub fn admin_router(api: AdminApi) -> Router {
         .route(
             "/api/v1/admin/music-assistant/servers",
             get(find_music_assistant_servers),
+        )
+        .route(
+            "/api/v1/admin/plug",
+            get(read_plug).put(store_plug).delete(remove_plug),
+        )
+        .route("/api/v1/admin/plug/test", post(test_plug))
+        .route(
+            "/api/v1/admin/agent-token",
+            get(read_agent_token).post(create_agent_token),
         )
         .route("/api/v1/agent/plug", get(agent_plug))
         .route("/admin", get(admin_page))
@@ -174,6 +187,195 @@ fn from_this_machine(peer: SocketAddr, headers: &HeaderMap) -> bool {
             .get(header::HOST)
             .and_then(|host| host.to_str().ok())
             .is_some_and(is_loopback_name)
+}
+
+/// For changes without a body to read: the same rule as every change,
+/// JSON only, by the whole media type.
+fn sends_json(headers: &HeaderMap) -> bool {
+    headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(';').next())
+        .is_some_and(|media_type| media_type.trim().eq_ignore_ascii_case("application/json"))
+}
+
+#[derive(Serialize)]
+struct PlugDto {
+    kind: Option<&'static str>,
+    address: Option<String>,
+    /// `set`, `not-set` or `unreadable`; never the password.
+    password: &'static str,
+}
+
+impl From<&PlugStatus> for PlugDto {
+    fn from(status: &PlugStatus) -> Self {
+        Self {
+            kind: status.plug.as_ref().map(|plug| plug.kind.as_str()),
+            address: status
+                .plug
+                .as_ref()
+                .map(|plug| plug.address.host().to_owned()),
+            password: match status.password {
+                TokenState::Set => "set",
+                TokenState::NotSet => "not-set",
+                TokenState::Unreadable => "unreadable",
+            },
+        }
+    }
+}
+
+/// A plug to store. An empty or missing password keeps the stored one; the
+/// password becomes a `Secret` as the JSON is read.
+#[derive(Deserialize)]
+struct StorePlugDto {
+    kind: String,
+    address: String,
+    #[serde(default, deserialize_with = "secret")]
+    password: Option<Secret>,
+}
+
+#[derive(Deserialize)]
+struct TestPlugDto {
+    address: String,
+}
+
+#[derive(Serialize)]
+struct ProbedPlugDto {
+    generation: u32,
+    model: String,
+    authentication: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AgentTokenDto {
+    exists: bool,
+    created_at: Option<u64>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct NewAgentTokenDto {
+    token: String,
+    created_at: u64,
+}
+
+async fn read_plug(State(api): State<Api>, headers: HeaderMap) -> Response {
+    if let Err(denied) = logged_in(&api, &headers).await {
+        return denied.into_response();
+    }
+    let plug = Arc::clone(&api.plug);
+    match blocking(move || plug.status()).await {
+        Ok(status) => no_store(Json(PlugDto::from(&status))),
+        Err(error) => storage_failed(&error),
+    }
+}
+
+async fn store_plug(
+    State(api): State<Api>,
+    headers: HeaderMap,
+    Json(request): Json<StorePlugDto>,
+) -> Response {
+    if let Err(denied) = logged_in(&api, &headers).await {
+        return denied.into_response();
+    }
+    let Some(kind) = PlugKind::from_name(&request.kind) else {
+        return problem(
+            StatusCode::BAD_REQUEST,
+            "unknown-kind",
+            "the only plug kind is shelly",
+        );
+    };
+    let plug = Arc::clone(&api.plug);
+    match blocking(move || plug.store(kind, &request.address, request.password)).await {
+        Ok(status) => no_store(Json(PlugDto::from(&status))),
+        Err(ChangeError::Refused(refused)) => refused_fields(refused.fields()),
+        Err(ChangeError::Storage(error)) => storage_failed(&error),
+    }
+}
+
+async fn remove_plug(State(api): State<Api>, headers: HeaderMap) -> Response {
+    if !sends_json(&headers) {
+        return StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response();
+    }
+    if let Err(denied) = logged_in(&api, &headers).await {
+        return denied.into_response();
+    }
+    let plug = Arc::clone(&api.plug);
+    match blocking(move || plug.remove()).await {
+        Ok(status) => no_store(Json(PlugDto::from(&status))),
+        Err(ChangeError::Refused(refused)) => refused_fields(refused.fields()),
+        Err(ChangeError::Storage(error)) => storage_failed(&error),
+    }
+}
+
+async fn test_plug(
+    State(api): State<Api>,
+    headers: HeaderMap,
+    Json(request): Json<TestPlugDto>,
+) -> Response {
+    if let Err(denied) = logged_in(&api, &headers).await {
+        return denied.into_response();
+    }
+    let address = match PlugAddress::new(&request.address) {
+        Ok(address) => address,
+        Err(refused) => return refused_fields(refused.fields()),
+    };
+    match api.plug_probe.test(&address).await {
+        Ok(plug) => no_store(Json(ProbedPlugDto {
+            generation: plug.generation,
+            model: plug.model,
+            authentication: plug.authentication,
+        })),
+        Err(error) => problem(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            match error {
+                PlugProbeError::NoAnswer => "no-answer",
+                PlugProbeError::NotAShelly => "not-a-shelly",
+                PlugProbeError::ShellyGen1 => "shelly-gen-1",
+            },
+            &error.to_string(),
+        ),
+    }
+}
+
+async fn read_agent_token(State(api): State<Api>, headers: HeaderMap) -> Response {
+    if let Err(denied) = logged_in(&api, &headers).await {
+        return denied.into_response();
+    }
+    let tokens = Arc::clone(&api.agent_tokens);
+    match blocking(move || tokens.status()).await {
+        Ok(created) => no_store(Json(AgentTokenDto {
+            exists: created.is_some(),
+            created_at: created.map(jukelight_domain::Timestamp::as_millis),
+        })),
+        Err(error) => storage_failed(&error),
+    }
+}
+
+/// The only answer that ever holds the agent token.
+async fn create_agent_token(State(api): State<Api>, headers: HeaderMap) -> Response {
+    if !sends_json(&headers) {
+        return StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response();
+    }
+    if let Err(denied) = logged_in(&api, &headers).await {
+        return denied.into_response();
+    }
+    let tokens = Arc::clone(&api.agent_tokens);
+    match blocking(move || tokens.create()).await {
+        Ok((token, created_at)) => {
+            tracing::info!("the agent token changed");
+            (
+                StatusCode::CREATED,
+                no_store(Json(NewAgentTokenDto {
+                    token: token.expose().to_owned(),
+                    created_at: created_at.as_millis(),
+                })),
+            )
+                .into_response()
+        }
+        Err(error) => storage_failed(&error),
+    }
 }
 
 /// The display agent's plug settings (spec: plug, "Plug settings for the
@@ -618,13 +820,7 @@ fn connect_failed(error: &ConnectError) -> Response {
 }
 
 async fn disconnect_music_assistant(State(api): State<Api>, headers: HeaderMap) -> Response {
-    // No body to read, but the same rule as every change: JSON only.
-    let json = headers
-        .get(header::CONTENT_TYPE)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.split(';').next())
-        .is_some_and(|media_type| media_type.trim().eq_ignore_ascii_case("application/json"));
-    if !json {
+    if !sends_json(&headers) {
         return StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response();
     }
     if let Err(denied) = logged_in(&api, &headers).await {

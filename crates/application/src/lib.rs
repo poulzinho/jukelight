@@ -29,8 +29,8 @@ pub use ports::{
     AdminAccount, AdminRepository, AdminSession, AgentTokenRepository, ArtworkError, ArtworkId,
     ArtworkSize, ArtworkSource, BrandLogos, Clock, DeviceMonitor, FoundPlayer, FoundServer, Image,
     LoginError, MusicAssistantDiscovery, MusicAssistantLogin, MusicAssistantProbe, NewSession,
-    PlayerDiscovery, PlayerProbe, ProbeError, ProbedPlayer, Secret, SecretName, SecretStore,
-    SecretValue, ServerInfo, SessionProvider, SettingsRepository, SettingsWithSecret, StorageError,
-    StoredAgentToken, SystemClock, TestError,
+    PlayerDiscovery, PlayerProbe, PlugProbe, PlugProbeError, ProbeError, ProbedPlayer, ProbedPlug,
+    Secret, SecretName, SecretStore, SecretValue, ServerInfo, SessionProvider, SettingsRepository,
+    SettingsWithSecret, StorageError, StoredAgentToken, SystemClock, TestError,
 };
 pub use settings::{ChangeError, Opened, SettingsService};

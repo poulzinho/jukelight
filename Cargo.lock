@@ -992,6 +992,7 @@ dependencies = [
  "jukelight-adapter-fake",
  "jukelight-adapter-http",
  "jukelight-adapter-music-assistant",
+ "jukelight-adapter-shelly",
  "jukelight-adapter-sqlite",
  "jukelight-application",
  "jukelight-domain",
@@ -1068,6 +1069,7 @@ dependencies = [
  "tokio-stream",
  "tower",
  "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -1087,6 +1089,19 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "jukelight-adapter-shelly"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "futures",
+ "jukelight-application",
+ "jukelight-domain",
+ "reqwest",
+ "serde",
+ "tokio",
 ]
 
 [[package]]
