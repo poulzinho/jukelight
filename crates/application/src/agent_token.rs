@@ -1,5 +1,6 @@
 //! The display agent's token (spec: plug, "The agent token"): 32 random
-//! bytes in hex, shown once when created, stored only as its SHA-256 hash.
+//! bytes in hex. Jukelight shows it once, when the admin creates it, and
+//! stores only its SHA-256 hash.
 
 use std::sync::Arc;
 
@@ -18,7 +19,8 @@ impl AgentTokens {
         Self { repository, clock }
     }
 
-    /// A new token, replacing any earlier one; the only time it is seen.
+    /// A new token, replacing any earlier one. This is the only time anyone
+    /// sees the token.
     pub fn create(&self) -> Result<(Secret, Timestamp), StorageError> {
         let token = Secret::new(random_hex::<32>()?);
         let created_at = self.clock.now();

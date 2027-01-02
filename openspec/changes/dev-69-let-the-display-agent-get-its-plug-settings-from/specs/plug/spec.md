@@ -7,8 +7,8 @@ on the host gets them. Jukelight never switches the plug itself.
 ## ADDED Requirements
 
 ### Requirement: Testing a plug
-Given a plug's address, Jukelight SHALL send `GET http://<address>/shelly`,
-which a Shelly answers without a password, waiting at most 5 seconds and
+Given a plug's address, Jukelight SHALL send `GET http://<address>/shelly`
+(an IPv6 address in brackets), which a Shelly answers without a password, waiting at most 5 seconds and
 following no redirects. The result SHALL be one of: a Shelly of generation
 2 or later (with its generation, its model, and whether its authentication
 is on), a Shelly of generation 1 (not supported), not a Shelly, or no

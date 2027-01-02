@@ -27,8 +27,9 @@ and the agent's fail-safe exists for exactly that case.
 
 - **Plug settings in the admin app:** a smart plug section with the plug's
   type, address and password. The first and only type is **Shelly Gen 2 or
-  later**. The password is stored encrypted, with the secrets store from
-  DEV-67, and is write-only: the admin app shows only whether it is set.
+  later**. Jukelight encrypts and stores the password with the secrets
+  store from DEV-67. The password is write-only: the admin app shows only
+  whether it is set.
 - **Test plug:** reads the plug's `/shelly`, which needs no password, and
   says whether it is a Shelly of generation 2 or later and whether its
   authentication is on. The backend never switches the plug.

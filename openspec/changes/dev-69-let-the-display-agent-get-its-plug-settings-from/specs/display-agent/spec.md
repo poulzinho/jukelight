@@ -5,8 +5,8 @@ When `JUKELIGHT_AGENT_TOKEN` is set, the agent SHALL ask Jukelight for its
 plug settings before each switch of the power, with that token, waiting at
 most 3 seconds, and use the answer. It SHALL keep the last answer in
 memory only, and use it when Jukelight doesn't answer. An answer without a
-plug SHALL clear the settings it kept. A refused token SHALL be logged
-once, and the settings it kept stay. Without the token, the agent SHALL
+plug SHALL clear the settings it kept. If Jukelight refuses the token, the
+agent SHALL log this once and keep its last plug settings. Without the token, the agent SHALL
 not ask, and has no plug settings.
 
 #### Scenario: Plug settings before a switch
@@ -29,7 +29,8 @@ not ask, and has no plug settings.
 With plug settings for a Shelly plug, and no power commands configured,
 the agent SHALL switch the plug with every switch, after switching the
 outputs, as it would run a power command: it SHALL send
-`GET http://<address>/rpc/Switch.Set?id=0&on=true` (or `on=false`) with
+`GET http://<address>/rpc/Switch.Set?id=0&on=true` (or `on=false`; an IPv6
+address in brackets) with
 digest authentication as `admin` and the plug password, waiting at most 5
 seconds. Only an answer with status 200 SHALL count as done; anything else
 fails, and is retried and logged as "Retry a failing power command" says.

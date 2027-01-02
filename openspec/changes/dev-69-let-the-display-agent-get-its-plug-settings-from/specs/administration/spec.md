@@ -15,9 +15,9 @@ and store nothing unless it works. For the smart plug it SHALL let the
 admin read the plug settings (the type, the address, and whether the
 password is set, never the password), test a plug's address, store the
 settings (the password only when one is sent), and remove them. For the
-display agent it SHALL let the admin see whether an agent token exists and
-when it was created, and create one, which replaces any earlier token; the
-new token SHALL be in that answer only, and never again.
+display agent, it SHALL say whether an agent token exists, with its
+creation time. It SHALL let the admin create a token, which replaces any
+earlier one. Only the answer that creates a token SHALL hold it.
 
 #### Scenario: Log out without a session
 - **WHEN** a request without a valid session sends a JSON logout

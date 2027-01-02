@@ -45,6 +45,7 @@ The issue says so, and the fail-safe depends on it: the agent must be able to sw
   - `store(plug, password: Option<Secret>)` keeps the stored password when none is sent.
   - `remove()` removes both.
   - `for_agent()` gives the kind, the address and the password.
+- **Names (the vendor-term exception, as for Music Assistant in DEV-67):** `PlugKind::ShellyGen2` and its stored name `shelly` name Shelly as the kind of plug the admin chooses, not its API's fields, which stay in `adapter-shelly` and the agent. A neutral kind such as "RPC plug" would hide the one thing the admin must know: which plugs work. `.coderabbit.yaml` records the exception (found in review, #73).
 - **Alternatives:**
   - The whole plug (address included) as one secret. Rejected: the address isn't secret, the admin app shows it, and DEV-67 keeps addresses in the settings for the same reason.
   - No version bump, with `#[serde(default)]`. Rejected: an older Jukelight would then drop the plug silently on its next save. Refusing the document says what happened, and the setup guide's backup covers going back.
@@ -75,7 +76,7 @@ The issue says so, and the fail-safe depends on it: the agent must be able to sw
 
 ### 5. Testing a plug: a new `adapter-shelly` crate
 
-- **The probe:** `ShellyProbe` implements a `PlugProbe` port. It sends `GET http://<host>/shelly` with `reqwest` (no redirects, 5 s, as the BluOS and Music Assistant probes do). It reads `gen`, `model` and `auth_en`: `gen` of 2 or more is supported, a missing `gen` means generation 1, a non-JSON answer means not a Shelly.
+- **The probe:** `ShellyProbe` implements a `PlugProbe` port. It sends `GET http://<host>/shelly`, with an IPv6 address in brackets (the stored address has none; found in review, #73), with `reqwest` (no redirects, 5 s, as the BluOS and Music Assistant probes do). It reads `gen`, `model` and `auth_en`: `gen` of 2 or more is supported, a missing `gen` means generation 1, a non-JSON answer means not a Shelly.
 - **Fixtures:** the fixtures are answers recorded from the reference plug and scrubbed.
 - **Alternatives:**
   - Putting the probe in `adapter-bluos`. Rejected: vendor terms stop at their own adapter.
@@ -90,7 +91,7 @@ The issue says so, and the fail-safe depends on it: the agent must be able to sw
 - **Why then:** a shell's background job can't hand values back to the main shell. Asking in the main shell right before each switch needs no file and no extra process, and always uses current settings. The fail-safe goes through `power()` too, so it uses the last settings when the request fails.
 - **Switching:** the background retry loop gets a switch function instead of a command string.
   - With commands configured, the function runs them (`sh -c`), as today.
-  - Otherwise, with a Shelly plug, it runs `curl -fsS --max-time 5 --digest --config - -o /dev/null "http://$plug_address/rpc/Switch.Set?id=0&on=$on"`. The `user = "admin:…"` line comes from standard input, with `\` and `"` escaped for curl's config format.
+  - Otherwise, with a Shelly plug, it runs `curl -fsS --max-time 5 --digest --config - -o /dev/null "http://$host/rpc/Switch.Set?id=0&on=$on"`, where `$host` is the address, or an IPv6 address in brackets (found in review, #73). The `user = "admin:…"` line comes from standard input, with `\` and `"` escaped for curl's config format.
   - The backoff, the first-failure log and the "kill the older switch" rule stay as they are.
 - **Precedence:** commands win. The agent logs "POWER_ON_COMMAND/POWER_OFF_COMMAND are set: ignoring the plug settings from Jukelight" once.
 - **Alternatives:**
