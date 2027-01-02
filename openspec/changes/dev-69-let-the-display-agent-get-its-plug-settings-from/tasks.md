@@ -11,6 +11,7 @@
 - [x] 1.10 CodeRabbit on #73: `PlugKind::ShellyGen2` names Shelly in `domain` and `application`, with no recorded exception to the vendor-term rule. Record a Shelly exception in `.coderabbit.yaml` and design.md, as for Music Assistant.
 - [x] 1.11 CodeRabbit on #73: the plug address is stored without brackets, so an IPv6 address written straight into a URL breaks it. Say in the design and in the `plug` and `display-agent` specs that the probe and the switch URLs put an IPv6 address in brackets.
 - [x] 1.12 CodeRabbit on #73: passive and long sentences in proposal.md, the administration requirement on the agent token, and the display agent's refused-token sentence. Name the actor, and split the long sentence.
+- [x] 1.13 CodeRabbit on #73, after 1.9: `status()` still read the plug and the password without the lock, so a concurrent removal could report a plug with no password. Read under the lock there too; `store` and `remove`, which hold it, use an unlocked helper.
 - [ ] 1.6 Verify the layer: `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `cargo deny check`, and the kiosk's and admin app's lint, typecheck and tests. Open the pull request and check that CI passes.
 
 ## 2. Testing the plug, the admin API and the admin app (stack layer 2, DEV-81: Shelly adapter, application, HTTP, admin app)

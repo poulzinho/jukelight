@@ -49,7 +49,15 @@ impl PlugSettings {
         }
     }
 
+    /// The plug and the password's state, read under the lock writes take,
+    /// so they belong together.
     pub fn status(&self) -> Result<PlugStatus, StorageError> {
+        let _changing = self.changing.lock().unwrap_or_else(PoisonError::into_inner);
+        self.status_unlocked()
+    }
+
+    /// For callers that hold the lock already.
+    fn status_unlocked(&self) -> Result<PlugStatus, StorageError> {
         Ok(PlugStatus {
             plug: self.settings.current().plug().cloned(),
             password: match self.secrets.get(PASSWORD)? {
@@ -86,7 +94,7 @@ impl PlugSettings {
                 self.settings.change(change)?;
             }
         }
-        Ok(self.status()?)
+        Ok(self.status_unlocked()?)
     }
 
     /// Removes the plug and its password, in one write.
@@ -98,7 +106,7 @@ impl PlugSettings {
         };
         self.settings
             .change_with_secret(change, self.store.as_ref(), PASSWORD, None)?;
-        Ok(self.status()?)
+        Ok(self.status_unlocked()?)
     }
 
     /// The plug and its password, for the display agent only. Both are
