@@ -15,6 +15,7 @@ use jukelight_adapter_bluos::{BluosProbe, MdnsDiscovery};
 use jukelight_adapter_fake::FakeDevice;
 use jukelight_adapter_http::{AdminApi, HttpConfig, admin_router, router_with_shutdown};
 use jukelight_adapter_music_assistant::{MdnsServerDiscovery, MusicAssistantClient};
+use jukelight_adapter_shelly::ShellyProbe;
 use jukelight_application::{
     AdminService, AgentTokens, Clock, DeviceMonitor, DisplayController, MusicAssistantConnection,
     PlayerMonitor, PlugSettings, SecretStore, SessionProvider, SystemClock,
@@ -117,6 +118,7 @@ pub async fn run(config: Config) -> Result<(), RunError> {
         music_assistant_discovery: Arc::new(MdnsServerDiscovery),
         plug,
         agent_tokens,
+        plug_probe: Arc::new(ShellyProbe::new()),
     }));
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", config.http_port)).await?;
     tracing::info!(port = config.http_port, "serving the kiosk and API");
