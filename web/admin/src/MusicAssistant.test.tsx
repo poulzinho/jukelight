@@ -150,4 +150,48 @@ describe('the settings page', () => {
     await logIn(MA_PASSWORD)
     expect(await music.findByText(`${URL} answers, but it isn't Music Assistant.`)).toBeInTheDocument()
   })
+
+  /** A connect that answers only once `answer()` is called. */
+  function holdConnects(backend: ReturnType<typeof settingsWith>) {
+    let answer = () => {}
+    backend.connectGate = new Promise<void>((resolve) => {
+      answer = resolve
+    })
+    return () => answer()
+  }
+
+  // Found in review (#72).
+  it('an edit during a connect: the section still shows what was stored', async () => {
+    const backend = settingsWith({ address: null, token: 'not-set' })
+    const music = await section()
+    const answer = holdConnects(backend)
+    await user().click(music.getByRole('button', { name: 'Connect Music Assistant' }))
+    const address = music.getByLabelText('Music Assistant address')
+    await user().type(address, URL)
+    await logIn(MA_PASSWORD)
+    await user().type(address, '/edited')
+    answer()
+
+    expect(await music.findByText(URL)).toBeInTheDocument()
+    expect(music.getByText('Token set')).toBeInTheDocument()
+    // The form stays, for the edited address; the stale answer closes nothing.
+    expect(music.getByLabelText('Music Assistant address')).toHaveValue(`${URL}/edited`)
+  })
+
+  // Found in review (#72).
+  it("a cancelled form's connect doesn't close the form opened after it", async () => {
+    const backend = settingsWith({ address: null, token: 'not-set' })
+    const music = await section()
+    const answer = holdConnects(backend)
+    await user().click(music.getByRole('button', { name: 'Connect Music Assistant' }))
+    await user().type(music.getByLabelText('Music Assistant address'), URL)
+    await logIn(MA_PASSWORD)
+    await user().click(music.getByRole('button', { name: 'Cancel' }))
+    await user().click(music.getByRole('button', { name: 'Connect Music Assistant' }))
+    await user().type(music.getByLabelText('Music Assistant address'), 'http://192.168.1.51:8095')
+    answer()
+
+    expect(await music.findByText('Token set')).toBeInTheDocument()
+    expect(music.getByLabelText('Music Assistant address')).toHaveValue('http://192.168.1.51:8095')
+  })
 })

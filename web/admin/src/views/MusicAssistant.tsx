@@ -25,13 +25,20 @@ const REASONS: Record<string, MessageKey> = {
 /**
  * Connects Music Assistant: a found server or a typed address, then a
  * login (used once to create a token) or a pasted token. Used by the
- * wizard and the settings page; `onConnected` gets the stored connection.
- * The password and the token leave the form after every attempt.
+ * wizard and the settings page. The password and the token leave the form
+ * after every attempt.
+ *
+ * `onStored` gets every connection Jukelight stored, even one the form no
+ * longer waits for (the address was edited, or the form closed), so what
+ * is shown matches what is stored. `onConnected` follows only the current
+ * attempt of an open form.
  */
 export function MusicAssistantConnect({
   onConnected,
+  onStored,
 }: {
   onConnected: (status: MusicAssistantStatus) => void
+  onStored?: (status: MusicAssistantStatus) => void
 }) {
   const [search, setSearch] = useState<Search>({ kind: 'searching' })
   const [address, setAddress] = useState('')
@@ -53,6 +60,13 @@ export function MusicAssistantConnect({
     )
   }, [])
   useEffect(searchNetwork, [searchNetwork])
+  // A closed form waits for nothing: its answers change no form.
+  useEffect(
+    () => () => {
+      attempt.current += 1
+    },
+    [],
+  )
 
   function editAddress(next: string) {
     attempt.current += 1
@@ -78,6 +92,7 @@ export function MusicAssistantConnect({
     setFields({})
     try {
       const status = await api.connectMusicAssistant(connect)
+      onStored?.(status)
       if (mine === attempt.current) onConnected(status)
     } catch (failure) {
       if (mine !== attempt.current) return

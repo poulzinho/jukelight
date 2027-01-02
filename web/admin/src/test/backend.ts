@@ -29,6 +29,8 @@ export interface BackendState {
   connectFails: (body: Record<string, unknown>) => string | null
   /** Connect requests as sent, passwords and tokens included. */
   connects: Record<string, unknown>[]
+  /** When set, a connect answers only once this settles. */
+  connectGate?: Promise<void> | undefined
 }
 
 export const EXAMPLE_SERVERS: FoundServer[] = [
@@ -141,6 +143,7 @@ export function fakeBackend(overrides: Partial<BackendState> = {}): BackendState
           return json(200, { servers: state.servers })
         case 'POST /api/v1/admin/music-assistant': {
           state.connects.push(body)
+          await state.connectGate
           if (!String(body.address ?? '').startsWith('http')) {
             return json(422, {
               errors: [{ field: 'address', message: 'an http:// or https:// address with a host' }],

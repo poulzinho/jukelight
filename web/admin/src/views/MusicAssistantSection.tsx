@@ -57,7 +57,7 @@ export function MusicAssistantSection() {
       {status &&
         (connecting ? (
           <>
-            <MusicAssistantConnect onConnected={connected} />
+            <MusicAssistantConnect onConnected={connected} onStored={setStatus} />
             <Button variant="secondary" onClick={() => setConnecting(false)}>
               {t('maCancel')}
             </Button>
