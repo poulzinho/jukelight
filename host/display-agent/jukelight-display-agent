@@ -14,6 +14,11 @@
 #   POWER_ON_COMMAND  run after switching the outputs on, for example to
 #                     switch a smart plug (default: none)
 #   POWER_OFF_COMMAND run after switching the outputs off (default: none)
+#   JUKELIGHT_AGENT_TOKEN  the token from the admin app's display agent
+#                     section: with it, the agent asks Jukelight for the smart
+#                     plug's settings and switches the plug itself, unless the
+#                     power commands are set (default: none)
+#   PLUG_PORT         the plug's HTTP port (default 80)
 
 set -u
 
@@ -23,6 +28,17 @@ silence="${SILENCE_SECONDS:-60}"
 failsafe="${FAILSAFE_SECONDS:-600}"
 power_on_command="${POWER_ON_COMMAND:-}"
 power_off_command="${POWER_OFF_COMMAND:-}"
+agent_token="${JUKELIGHT_AGENT_TOKEN:-}"
+plug_port="${PLUG_PORT:-80}"
+
+# The last plug settings from Jukelight, in memory only: kept when Jukelight
+# doesn't answer, so the fail-safe can still switch the plug off.
+plug_kind=""
+plug_address=""
+plug_password=""
+told_refused=false
+told_failed=false
+told_ignored=false
 
 # Unix seconds of the backend's last data (decision or heartbeat), for the
 # fail-safe, and of the current connection's last data or start, for the
@@ -55,6 +71,117 @@ stamp "$contact"
 # restarted after the agent) must not keep it failing unnoticed.
 failures=0
 
+# Asks Jukelight for the plug settings, waiting at most 3 seconds, and keeps
+# the answer. The token goes to curl on its standard input, never as an
+# argument, so it doesn't show in the process list. Runs in the main shell:
+# a background job couldn't hand the answer back.
+fetch_plug_settings() {
+  [ -n "$agent_token" ] || return 0
+  # Only a complete answer replaces the settings: curl fails on a body
+  # that breaks off, even after status 200.
+  if ! answer=$(printf 'header = "Authorization: Bearer %s"\n' "$agent_token" |
+    curl --silent --max-time 3 --config - --write-out '\n%{http_code}' \
+      "$url/api/v1/agent/plug"); then
+    tell_failed "Jukelight didn't answer"
+    return 0
+  fi
+  status=${answer##*"
+"}
+  body=${answer%"
+$status"}
+  case $status in
+    200)
+      told_refused=false
+      told_failed=false
+      plug_kind=""
+      plug_address=""
+      plug_password=""
+      while IFS=' ' read -r key value; do
+        case $key in
+          kind) plug_kind=$value ;;
+          address) plug_address=$value ;;
+          password-base64) plug_password=$(printf '%s' "$value" | base64 -d 2> /dev/null) ;;
+        esac
+      done <<EOF_PLUG
+$body
+EOF_PLUG
+      ;;
+    401)
+      if [ "$told_refused" = false ]; then
+        echo "Jukelight refused the agent token; keeping the last plug settings" >&2
+        told_refused=true
+      fi
+      ;;
+    403)
+      tell_failed "HTTP 403: JUKELIGHT_URL must reach Jukelight on this machine, as localhost or 127.0.0.1"
+      ;;
+    *)
+      tell_failed "HTTP $status"
+      ;;
+  esac
+}
+
+# Logs once, until the next complete answer, why the plug settings couldn't
+# be fetched; the last ones stay in use.
+tell_failed() {
+  if [ "$told_failed" = false ]; then
+    echo "couldn't get the plug settings from Jukelight ($1); keeping the last ones" >&2
+    told_failed=true
+  fi
+}
+
+# Stops process $1 and everything it started, children first, so a stopped
+# switch can't leave a command or curl running to land later.
+kill_tree() {
+  for grandchild in $(pgrep -P "$1" 2> /dev/null); do
+    kill_tree "$grandchild"
+  done
+  kill "$1" 2> /dev/null
+}
+
+# Switches the Shelly plug from the plug settings to $1 (on or off), once.
+# The password goes to curl on its standard input, escaped for curl's config
+# format, never as an argument or in a file.
+switch_shelly() {
+  case $1 in
+    on) value=true ;;
+    *) value=false ;;
+  esac
+  case $plug_address in
+    *:*) host="[$plug_address]" ;;
+    *) host=$plug_address ;;
+  esac
+  target="http://$host:$plug_port/rpc/Switch.Set?id=0&on=$value"
+  if [ -n "$plug_password" ]; then
+    # Escaped for a quoted value in curl's config: backslashes, quotes, and
+    # line breaks, which would otherwise end the line and show the rest of
+    # the password in curl's error.
+    escaped=$(printf '%s' "$plug_password" | sed 's/\\/\\\\/g; s/"/\\"/g' |
+      awk 'NR > 1 { printf "%s", "\\n" } { printf "%s", $0 }')
+    printf 'user = "admin:%s"\n' "$escaped" |
+      curl --fail --silent --show-error --max-time 5 --digest --config - \
+        --output /dev/null "$target"
+  else
+    curl --fail --silent --show-error --max-time 5 --output /dev/null "$target"
+  fi
+}
+
+# One attempt of the switch $1: the power command $2, or the Shelly plug
+# when $2 is empty. Quiet after the first failure ($3 = true).
+switch_once() {
+  if [ -n "$2" ]; then
+    if [ "$3" = false ]; then
+      sh -c "$2" > /dev/null
+    else
+      sh -c "$2" > /dev/null 2>&1
+    fi
+  elif [ "$3" = false ]; then
+    switch_shelly "$1"
+  else
+    switch_shelly "$1" 2> /dev/null
+  fi
+}
+
 # Runs the power command $2 for the switch $1 until it succeeds. The first
 # wait is the retry interval, each further one twice the one before, up to
 # 5 minutes: a plug locks itself after refused passwords, and frequent
@@ -63,7 +190,7 @@ failures=0
 # in the background, so the stop takes effect at once.
 retry_power_command() {
   child=""
-  trap '[ -z "$child" ] || kill "$child" 2> /dev/null; exit 0' TERM
+  trap '[ -z "$child" ] || { kill_tree "$child"; wait "$child" 2> /dev/null; }; exit 0' TERM
   failed=false
   pause=$retry
   if [ "$pause" -gt 300 ]; then
@@ -71,11 +198,7 @@ retry_power_command() {
   fi
   while true; do
     # The command's own error message only once, with the first failure.
-    if [ "$failed" = false ]; then
-      sh -c "$2" > /dev/null &
-    else
-      sh -c "$2" > /dev/null 2>&1 &
-    fi
+    switch_once "$1" "$2" "$failed" &
     child=$!
     if wait "$child"; then
       child=""
@@ -100,9 +223,10 @@ retry_power_command() {
   fi
 }
 
-# Runs the configured power command for the switch $1 (on or off), if any,
-# in the background, so a slow or unreachable plug never holds up the
-# decisions. A newer switch first stops the older command, so an old "on"
+# Runs the configured power command for the switch $1 (on or off), or else
+# switches the plug from Jukelight's plug settings, if any, in the
+# background, so a slow or unreachable plug never holds up the decisions.
+# The commands win over the plug settings. A newer switch first stops the older command, so an old "on"
 # never lands after a newer "off". Its failures don't count as failed
 # switches: restarting the agent doesn't help an unreachable plug.
 power_command() {
@@ -115,7 +239,17 @@ power_command() {
     on) command=$power_on_command ;;
     *) command=$power_off_command ;;
   esac
-  [ -n "$command" ] || return 0
+  if [ -n "$power_on_command" ] || [ -n "$power_off_command" ]; then
+    # Either command means the commands switch the power, both ways; a
+    # direction without one switches nothing.
+    if [ -n "$plug_kind" ] && [ "$told_ignored" = false ]; then
+      echo "POWER_ON_COMMAND/POWER_OFF_COMMAND are set: ignoring the plug settings from Jukelight" >&2
+      told_ignored=true
+    fi
+    [ -n "$command" ] || return 0
+  elif [ "$plug_kind" != shelly ] || [ -z "$plug_address" ]; then
+    return 0
+  fi
   retry_power_command "$1" "$command" &
   command_pid=$!
 }
@@ -134,6 +268,7 @@ power() {
       exit 1
     fi
   fi
+  fetch_plug_settings
   power_command "$1"
 }
 

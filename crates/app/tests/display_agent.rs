@@ -9,12 +9,14 @@ use std::convert::Infallible;
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use axum::Router;
 use axum::extract::State;
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::IntoResponse;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::routing::get;
 use futures::{Stream, StreamExt, stream};
@@ -35,6 +37,24 @@ enum Mode {
     Silent,
 }
 
+/// What the test backend answers the agent's plug settings request.
+#[derive(Clone, PartialEq, Eq)]
+enum PlugAnswer {
+    /// This text, to the right token only.
+    Text(String),
+    /// 401, as for a replaced token.
+    Refused,
+    /// 503, as when Jukelight can't answer.
+    Down,
+    /// Another error status, such as 403 from another address.
+    Status(u16),
+    /// Status 200, then a body that breaks off.
+    CutOff,
+}
+
+/// The agent token the test backend accepts.
+const AGENT_TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
 #[derive(Clone)]
 struct Backend {
     decision: watch::Sender<&'static str>,
@@ -42,6 +62,9 @@ struct Backend {
     connections: Arc<AtomicUsize>,
     /// Ends every open stream when set.
     kill: watch::Sender<bool>,
+    plug: watch::Sender<PlugAnswer>,
+    /// The `Authorization` header of each plug settings request.
+    plug_requests: Arc<Mutex<Vec<Option<String>>>>,
 }
 
 /// A display stream on a fixed port that can be stopped and started again.
@@ -62,6 +85,8 @@ impl TestBackend {
                 mode,
                 connections: Arc::new(AtomicUsize::new(0)),
                 kill: watch::Sender::new(false),
+                plug: watch::Sender::new(PlugAnswer::Text("none\n".into())),
+                plug_requests: Arc::default(),
             },
             server: None,
         };
@@ -80,6 +105,7 @@ impl TestBackend {
         self.backend.kill.send_replace(false);
         let app = Router::new()
             .route("/api/v1/display", get(display))
+            .route("/api/v1/agent/plug", get(agent_plug))
             .with_state(self.backend.clone());
         self.server = Some(tokio::spawn(async move {
             axum::serve(listener, app).await.unwrap();
@@ -104,6 +130,14 @@ impl TestBackend {
 
     fn set(&self, decision: &'static str) {
         self.backend.decision.send_replace(decision);
+    }
+
+    fn answer_plug(&self, answer: PlugAnswer) {
+        self.backend.plug.send_replace(answer);
+    }
+
+    fn plug_requests(&self) -> Vec<Option<String>> {
+        self.backend.plug_requests.lock().unwrap().clone()
     }
 
     fn connections(&self) -> usize {
@@ -136,6 +170,44 @@ async fn display(
         _ => KeepAlive::new().interval(Duration::from_millis(200)),
     };
     Sse::new(events).keep_alive(keep_alive)
+}
+
+async fn agent_plug(
+    State(backend): State<Backend>,
+    headers: HeaderMap,
+) -> axum::response::Response {
+    let authorization = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned);
+    backend
+        .plug_requests
+        .lock()
+        .unwrap()
+        .push(authorization.clone());
+    let answer = backend.plug.borrow().clone();
+    match answer {
+        PlugAnswer::Down => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+        PlugAnswer::Status(code) => StatusCode::from_u16(code).unwrap().into_response(),
+        PlugAnswer::CutOff => {
+            // The headers and the first part go out, then the body breaks off.
+            let parts = stream::once(async {
+                Ok::<_, std::io::Error>(axum::body::Bytes::from("kind shelly\naddr"))
+            })
+            .chain(stream::once(async {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                Err(std::io::Error::other("cut off"))
+            }));
+            axum::body::Body::from_stream(parts).into_response()
+        }
+        PlugAnswer::Refused => StatusCode::UNAUTHORIZED.into_response(),
+        PlugAnswer::Text(_)
+            if authorization.as_deref() != Some(&format!("Bearer {AGENT_TOKEN}")) =>
+        {
+            StatusCode::UNAUTHORIZED.into_response()
+        }
+        PlugAnswer::Text(text) => text.into_response(),
+    }
 }
 
 /// The values a watch channel takes after now.
@@ -200,12 +272,47 @@ impl Agent {
         Self::spawn(url, 600, silence_seconds, Swaymsg::Records, true, &[])
     }
 
+    /// An agent with a plug: its `curl` calls are recorded (`curl_calls`),
+    /// and its log (`log`) and temporary files (`tmp`) kept for checks.
+    fn start_with_plug(url: &str, failsafe_seconds: u32, settings: &[(&str, &str)]) -> Self {
+        Self::spawn_full(
+            url,
+            failsafe_seconds,
+            SILENCE_SECONDS,
+            Swaymsg::Records,
+            false,
+            true,
+            settings,
+        )
+    }
+
     fn spawn(
         url: &str,
         failsafe_seconds: u32,
         silence_seconds: u32,
         fake: Swaymsg,
         count_sleeps: bool,
+        settings: &[(&str, &str)],
+    ) -> Self {
+        Self::spawn_full(
+            url,
+            failsafe_seconds,
+            silence_seconds,
+            fake,
+            count_sleeps,
+            false,
+            settings,
+        )
+    }
+
+    #[allow(clippy::too_many_lines, clippy::fn_params_excessive_bools)]
+    fn spawn_full(
+        url: &str,
+        failsafe_seconds: u32,
+        silence_seconds: u32,
+        fake: Swaymsg,
+        count_sleeps: bool,
+        record_curl: bool,
         settings: &[(&str, &str)],
     ) -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
@@ -266,6 +373,25 @@ impl Agent {
                 .status()
                 .unwrap();
         }
+        if record_curl {
+            // Records each argument list, then runs the real `curl`.
+            let real = Command::new("sh")
+                .args(["-c", "command -v curl"])
+                .output()
+                .unwrap();
+            let real = String::from_utf8(real.stdout).unwrap().trim().to_owned();
+            let curl = dir.join("curl");
+            std::fs::write(
+                &curl,
+                format!(
+                    "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nexec '{real}' \"$@\"\n",
+                    dir.join("curl_calls").display()
+                ),
+            )
+            .unwrap();
+            Command::new("chmod").arg("+x").arg(&curl).status().unwrap();
+            std::fs::create_dir_all(dir.join("tmp")).unwrap();
+        }
         let path = format!("{}:{system_path}", dir.display());
         // Records the agent's start just before it runs, for the fail-safe
         // checks: the agent starts its fail-safe period right after.
@@ -282,8 +408,16 @@ impl Agent {
             .env("RETRY_SECONDS", "1")
             .env("SILENCE_SECONDS", silence_seconds.to_string())
             .env("FAILSAFE_SECONDS", failsafe_seconds.to_string())
+            .env(
+                "TMPDIR",
+                if record_curl {
+                    dir.join("tmp")
+                } else {
+                    std::env::temp_dir()
+                },
+            )
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stderr(std::fs::File::create(dir.join("log")).unwrap())
             // Its own process group, so stopping it also stops its curl.
             .process_group(0)
             .spawn()
@@ -327,6 +461,37 @@ impl Agent {
             .lines()
             .map(|line| line.trim().parse().unwrap())
             .collect()
+    }
+
+    /// What the agent logged on standard error.
+    fn log(&self) -> String {
+        std::fs::read_to_string(self.dir.join("log")).unwrap_or_default()
+    }
+
+    /// Everything that could show a secret: every `curl` argument list, the
+    /// log, and every file the agent wrote in its temporary folder.
+    fn everything_visible(&self) -> String {
+        let mut all = std::fs::read_to_string(self.dir.join("curl_calls")).unwrap_or_default();
+        all.push_str(&self.log());
+        let mut folders = vec![self.dir.join("tmp")];
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
+                let path = entry.path();
+                let Ok(kind) = entry.file_type() else {
+                    continue;
+                };
+                if kind.is_dir() {
+                    folders.push(path);
+                } else if kind.is_file()
+                    && let Ok(text) = std::fs::read(&path)
+                {
+                    // Regular files only: reading the agent's stream pipe
+                    // would block until the agent writes to it again.
+                    all.push_str(&String::from_utf8_lossy(&text));
+                }
+            }
+        }
+        all
     }
 
     /// How many times the agent has started `sleep`.
@@ -722,5 +887,481 @@ mod retry_a_failing_power_command {
             "no power-on retries after the decision off: {:?}",
             agent.calls()
         );
+    }
+}
+
+/// A Shelly Gen 2+ on a local port: `Switch.Set` with SHA-256 digest
+/// authentication as `admin`, as the real plug checks it.
+struct FakeShelly {
+    port: u16,
+    /// Each `Switch.Set`: its `on` value, and whether the password was right.
+    switches: Arc<Mutex<Vec<(String, bool)>>>,
+}
+
+const REALM: &str = "shellyplugmg3-aabbccddeeff";
+const NONCE: &str = "6587e34a";
+const PLUG_PASSWORD: &str = "example-plug-password";
+
+fn sha256_hex(text: &str) -> String {
+    use sha2::{Digest, Sha256};
+    use std::fmt::Write as _;
+    Sha256::digest(text.as_bytes())
+        .iter()
+        .fold(String::new(), |mut hex, byte| {
+            let _ = write!(hex, "{byte:02x}");
+            hex
+        })
+}
+
+/// Whether `authorization` is a digest answer for `admin` and `password`.
+fn digest_is_right(authorization: &str, password: &str) -> bool {
+    let Some(fields) = authorization.strip_prefix("Digest ") else {
+        return false;
+    };
+    let field = |name: &str| {
+        fields.split(',').find_map(|pair| {
+            let (key, value) = pair.trim().split_once('=')?;
+            (key == name).then(|| value.trim_matches('"').to_owned())
+        })
+    };
+    let (Some(user), Some(uri), Some(nc), Some(cnonce), Some(qop), Some(response)) = (
+        field("username"),
+        field("uri"),
+        field("nc"),
+        field("cnonce"),
+        field("qop"),
+        field("response"),
+    ) else {
+        return false;
+    };
+    let ha1 = sha256_hex(&format!("{user}:{REALM}:{password}"));
+    let ha2 = sha256_hex(&format!("GET:{uri}"));
+    user == "admin" && response == sha256_hex(&format!("{ha1}:{NONCE}:{nc}:{cnonce}:{qop}:{ha2}"))
+}
+
+impl FakeShelly {
+    async fn start() -> Self {
+        Self::start_with_password(PLUG_PASSWORD).await
+    }
+
+    async fn start_with_password(password: &'static str) -> Self {
+        let switches: Arc<Mutex<Vec<(String, bool)>>> = Arc::default();
+        let recorded = Arc::clone(&switches);
+        let app = Router::new().route(
+            "/rpc/Switch.Set",
+            get(
+                move |headers: HeaderMap, query: axum::extract::RawQuery| {
+                    let recorded = Arc::clone(&recorded);
+                    async move {
+                        let on = query
+                            .0
+                            .unwrap_or_default()
+                            .split('&')
+                            .find_map(|pair| pair.strip_prefix("on=").map(str::to_owned))
+                            .unwrap_or_default();
+                        let Some(authorization) = headers
+                            .get(header::AUTHORIZATION)
+                            .and_then(|value| value.to_str().ok())
+                        else {
+                            let challenge = format!(
+                                "Digest qop=\"auth\", realm=\"{REALM}\", nonce=\"{NONCE}\", algorithm=SHA-256"
+                            );
+                            return (StatusCode::UNAUTHORIZED, [(header::WWW_AUTHENTICATE, challenge)])
+                                .into_response();
+                        };
+                        let right = digest_is_right(authorization, password);
+                        recorded.lock().unwrap().push((on, right));
+                        if right {
+                            r#"{"was_on": false}"#.into_response()
+                        } else {
+                            StatusCode::UNAUTHORIZED.into_response()
+                        }
+                    }
+                },
+            ),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        Self { port, switches }
+    }
+
+    fn switches(&self) -> Vec<(String, bool)> {
+        self.switches.lock().unwrap().clone()
+    }
+
+    /// The `on` values of the switches with the right password.
+    fn switched(&self) -> Vec<String> {
+        self.switches()
+            .into_iter()
+            .filter(|(_, right)| *right)
+            .map(|(on, _)| on)
+            .collect()
+    }
+
+    async fn wait_for(&self, expected: &[&str], limit: Duration) {
+        let deadline = Instant::now() + limit;
+        while self.switched() != expected {
+            assert!(
+                Instant::now() < deadline,
+                "expected {expected:?}, the plug got {:?}",
+                self.switches()
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+}
+
+/// The plug settings as Jukelight answers them, for a plug at 127.0.0.1.
+fn plug_settings(password: &str) -> PlugAnswer {
+    use base64::Engine as _;
+    PlugAnswer::Text(format!(
+        "kind shelly\naddress 127.0.0.1\npassword-base64 {}\n",
+        base64::engine::general_purpose::STANDARD.encode(password)
+    ))
+}
+
+/// The agent's settings for a fake Shelly: the token and the plug's port.
+fn plug_env(shelly: &FakeShelly) -> Vec<(&'static str, String)> {
+    vec![
+        ("JUKELIGHT_AGENT_TOKEN", AGENT_TOKEN.to_owned()),
+        ("PLUG_PORT", shelly.port.to_string()),
+    ]
+}
+
+fn as_pairs<'a>(settings: &'a [(&'static str, String)]) -> Vec<(&'static str, &'a str)> {
+    settings
+        .iter()
+        .map(|(key, value)| (*key, value.as_str()))
+        .collect()
+}
+
+// Spec: display-agent, "Plug settings from Jukelight".
+mod plug_settings_from_jukelight {
+    use super::*;
+
+    #[tokio::test]
+    async fn plug_settings_before_a_switch() {
+        let backend = TestBackend::start("on", Mode::Normal).await;
+        let shelly = FakeShelly::start().await;
+        backend.answer_plug(plug_settings(PLUG_PASSWORD));
+        let _agent = Agent::start_with_plug(&backend.url(), 600, &as_pairs(&plug_env(&shelly)));
+
+        shelly.wait_for(&["true"], PATIENCE).await;
+        assert_eq!(
+            backend
+                .plug_requests()
+                .first()
+                .cloned()
+                .flatten()
+                .as_deref(),
+            Some(format!("Bearer {AGENT_TOKEN}").as_str())
+        );
+    }
+
+    #[tokio::test]
+    async fn jukelight_gone_the_last_settings_kept() {
+        let backend = TestBackend::start("on", Mode::Normal).await;
+        let shelly = FakeShelly::start().await;
+        backend.answer_plug(plug_settings(PLUG_PASSWORD));
+        let _agent = Agent::start_with_plug(&backend.url(), 600, &as_pairs(&plug_env(&shelly)));
+        shelly.wait_for(&["true"], PATIENCE).await;
+
+        backend.answer_plug(PlugAnswer::Down);
+        backend.set("off");
+
+        shelly.wait_for(&["true", "false"], PATIENCE).await;
+    }
+
+    #[tokio::test]
+    async fn plug_removed_in_the_admin_app() {
+        let backend = TestBackend::start("on", Mode::Normal).await;
+        let shelly = FakeShelly::start().await;
+        backend.answer_plug(plug_settings(PLUG_PASSWORD));
+        let agent = Agent::start_with_plug(&backend.url(), 600, &as_pairs(&plug_env(&shelly)));
+        shelly.wait_for(&["true"], PATIENCE).await;
+
+        backend.answer_plug(PlugAnswer::Text("none\n".into()));
+        backend.set("off");
+        agent.wait_for(&[ON, OFF], PATIENCE).await;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+
+        assert_eq!(shelly.switched(), ["true"], "no plug is switched");
+    }
+
+    #[tokio::test]
+    async fn no_agent_token() {
+        let backend = TestBackend::start("on", Mode::Normal).await;
+        let shelly = FakeShelly::start().await;
+        backend.answer_plug(plug_settings(PLUG_PASSWORD));
+        let settings = [("PLUG_PORT", shelly.port.to_string())];
+        let agent = Agent::start_with_plug(&backend.url(), 600, &as_pairs(&settings));
+        agent.wait_for(&[ON], PATIENCE).await;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+
+        assert_eq!(backend.plug_requests(), Vec::<Option<String>>::new());
+        assert_eq!(shelly.switches(), Vec::<(String, bool)>::new());
+    }
+
+    #[tokio::test]
+    async fn a_refused_token_is_logged_once_and_the_settings_stay() {
+        let backend = TestBackend::start("on", Mode::Normal).await;
+        let shelly = FakeShelly::start().await;
+        backend.answer_plug(plug_settings(PLUG_PASSWORD));
+        let agent = Agent::start_with_plug(&backend.url(), 600, &as_pairs(&plug_env(&shelly)));
+        shelly.wait_for(&["true"], PATIENCE).await;
+
+        backend.answer_plug(PlugAnswer::Refused);
+        backend.set("off");
+        shelly.wait_for(&["true", "false"], PATIENCE).await;
+        backend.set("on");
+        shelly.wait_for(&["true", "false", "true"], PATIENCE).await;
+
+        assert_eq!(
+            agent.log().matches("refused the agent token").count(),
+            1,
+            "{}",
+            agent.log()
+        );
+    }
+}
+
+// Spec: display-agent, "Switch a Shelly plug", "Fail-safe without the
+// backend" ("Backend unreachable with plug settings") and "Run the power
+// commands" ("Commands win over plug settings").
+mod switch_a_shelly_plug {
+    use super::*;
+
+    #[tokio::test]
+    async fn switch_the_plug_on_and_off() {
+        let backend = TestBackend::start("on", Mode::Normal).await;
+        let shelly = FakeShelly::start().await;
+        backend.answer_plug(plug_settings(PLUG_PASSWORD));
+        let agent = Agent::start_with_plug(&backend.url(), 600, &as_pairs(&plug_env(&shelly)));
+        shelly.wait_for(&["true"], PATIENCE).await;
+        backend.set("off");
+        shelly.wait_for(&["true", "false"], PATIENCE).await;
+        agent.wait_for(&[ON, OFF], PATIENCE).await;
+    }
+
+    #[tokio::test]
+    async fn a_wrong_password_backs_off() {
+        let backend = TestBackend::start("on", Mode::Normal).await;
+        let shelly = FakeShelly::start().await;
+        backend.answer_plug(plug_settings("wrong-password"));
+        let agent = Agent::start_with_plug(&backend.url(), 600, &as_pairs(&plug_env(&shelly)));
+        agent.wait_for(&[ON], PATIENCE).await;
+        let first = Instant::now();
+        while shelly.switches().is_empty() {
+            assert!(first.elapsed() < PATIENCE, "the plug got nothing");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(3600)).await;
+
+        let refused = shelly.switches();
+        assert!(refused.iter().all(|(_, right)| !right));
+        assert_eq!(
+            refused.len(),
+            3,
+            "after waits of 1 and 2 seconds: {refused:?}"
+        );
+        assert_eq!(
+            agent.log().matches("failed; retrying").count(),
+            1,
+            "{}",
+            agent.log()
+        );
+    }
+
+    #[tokio::test]
+    async fn the_password_and_the_token_stay_out_of_sight() {
+        let backend = TestBackend::start("on", Mode::Normal).await;
+        let shelly = FakeShelly::start().await;
+        backend.answer_plug(plug_settings(PLUG_PASSWORD));
+        let agent = Agent::start_with_plug(&backend.url(), 600, &as_pairs(&plug_env(&shelly)));
+        shelly.wait_for(&["true"], PATIENCE).await;
+        backend.set("off");
+        shelly.wait_for(&["true", "false"], PATIENCE).await;
+
+        let visible = agent.everything_visible();
+        assert!(
+            visible.contains("Switch.Set"),
+            "the curl calls were recorded: {visible}"
+        );
+        assert!(
+            !visible.contains(PLUG_PASSWORD),
+            "the password is visible: {visible}"
+        );
+        assert!(
+            !visible.contains(AGENT_TOKEN),
+            "the token is visible: {visible}"
+        );
+    }
+
+    #[tokio::test]
+    async fn backend_unreachable_with_plug_settings() {
+        let mut backend = TestBackend::start("on", Mode::Normal).await;
+        let shelly = FakeShelly::start().await;
+        backend.answer_plug(plug_settings(PLUG_PASSWORD));
+        let _agent = Agent::start_with_plug(&backend.url(), 2, &as_pairs(&plug_env(&shelly)));
+        shelly.wait_for(&["true"], PATIENCE).await;
+
+        backend.stop();
+
+        shelly.wait_for(&["true", "false"], PATIENCE).await;
+    }
+
+    #[tokio::test]
+    async fn commands_win_over_plug_settings() {
+        let backend = TestBackend::start("on", Mode::Normal).await;
+        let shelly = FakeShelly::start().await;
+        backend.answer_plug(plug_settings(PLUG_PASSWORD));
+        let mut settings = plug_env(&shelly);
+        settings.push((
+            "POWER_ON_COMMAND",
+            "echo power-on-command >> \"$CALLS\"".to_owned(),
+        ));
+        settings.push((
+            "POWER_OFF_COMMAND",
+            "echo power-off-command >> \"$CALLS\"".to_owned(),
+        ));
+        let agent = Agent::start_with_plug(&backend.url(), 600, &as_pairs(&settings));
+        agent.wait_for(&[ON, "power-on-command"], PATIENCE).await;
+        backend.set("off");
+        agent
+            .wait_for(
+                &[ON, "power-on-command", OFF, "power-off-command"],
+                PATIENCE,
+            )
+            .await;
+
+        assert_eq!(shelly.switches(), Vec::<(String, bool)>::new());
+        assert_eq!(
+            agent.log().matches("ignoring the plug settings").count(),
+            1,
+            "{}",
+            agent.log()
+        );
+    }
+
+    #[tokio::test]
+    async fn an_ipv6_address_goes_in_brackets() {
+        let backend = TestBackend::start("on", Mode::Normal).await;
+        backend.answer_plug(PlugAnswer::Text(
+            "kind shelly\naddress fd00::60\npassword-base64 ZXhhbXBsZQ==\n".into(),
+        ));
+        let settings = [
+            ("JUKELIGHT_AGENT_TOKEN", AGENT_TOKEN.to_owned()),
+            ("PLUG_PORT", "9".to_owned()),
+        ];
+        let agent = Agent::start_with_plug(&backend.url(), 600, &as_pairs(&settings));
+        agent.wait_for(&[ON], PATIENCE).await;
+        let deadline = Instant::now() + PATIENCE;
+        while !agent.everything_visible().contains("Switch.Set") {
+            assert!(
+                Instant::now() < deadline,
+                "no switch was tried: {}",
+                agent.everything_visible()
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(
+            agent
+                .everything_visible()
+                .contains("http://[fd00::60]:9/rpc/Switch.Set?id=0&on=true"),
+            "{}",
+            agent.everything_visible()
+        );
+    }
+}
+
+// Found in review (#75).
+mod found_in_review {
+    use super::*;
+
+    /// A newer switch stops the whole older one, the command it started too.
+    #[tokio::test]
+    async fn a_slow_power_on_command_stopped_by_a_newer_off_never_finishes() {
+        let backend = TestBackend::start("on", Mode::Normal).await;
+        let settings = [
+            ("POWER_ON_COMMAND", "sleep 1; echo old-on >> \"$CALLS\""),
+            ("POWER_OFF_COMMAND", "echo off-command >> \"$CALLS\""),
+        ];
+        let agent = Agent::start_with_settings(&backend.url(), 600, &settings);
+        agent.wait_for(&[ON], PATIENCE).await;
+        backend.set("off");
+        agent.wait_for(&[ON, OFF, "off-command"], PATIENCE).await;
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        assert_eq!(
+            agent.calls(),
+            [ON, OFF, "off-command"],
+            "the old on never finished"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_password_with_a_line_break_works_and_stays_out_of_the_log() {
+        let backend = TestBackend::start("on", Mode::Normal).await;
+        let shelly = FakeShelly::start_with_password("example\nplug-pass\"word\\").await;
+        backend.answer_plug(plug_settings("example\nplug-pass\"word\\"));
+        let agent = Agent::start_with_plug(&backend.url(), 600, &as_pairs(&plug_env(&shelly)));
+        shelly.wait_for(&["true"], PATIENCE).await;
+        let visible = agent.everything_visible();
+        assert!(
+            !visible.contains("plug-pass"),
+            "part of the password is visible: {visible}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_cut_off_answer_keeps_the_last_settings() {
+        let backend = TestBackend::start("on", Mode::Normal).await;
+        let shelly = FakeShelly::start().await;
+        backend.answer_plug(plug_settings(PLUG_PASSWORD));
+        let _agent = Agent::start_with_plug(&backend.url(), 600, &as_pairs(&plug_env(&shelly)));
+        shelly.wait_for(&["true"], PATIENCE).await;
+
+        backend.answer_plug(PlugAnswer::CutOff);
+        backend.set("off");
+
+        shelly.wait_for(&["true", "false"], PATIENCE).await;
+    }
+
+    #[tokio::test]
+    async fn a_403_is_logged_once_and_the_settings_stay() {
+        let backend = TestBackend::start("on", Mode::Normal).await;
+        let shelly = FakeShelly::start().await;
+        backend.answer_plug(plug_settings(PLUG_PASSWORD));
+        let agent = Agent::start_with_plug(&backend.url(), 600, &as_pairs(&plug_env(&shelly)));
+        shelly.wait_for(&["true"], PATIENCE).await;
+
+        backend.answer_plug(PlugAnswer::Status(403));
+        backend.set("off");
+        shelly.wait_for(&["true", "false"], PATIENCE).await;
+        backend.set("on");
+        shelly.wait_for(&["true", "false", "true"], PATIENCE).await;
+
+        let log = agent.log();
+        assert_eq!(log.matches("HTTP 403").count(), 1, "{log}");
+        assert!(log.contains("localhost"), "{log}");
+    }
+
+    #[tokio::test]
+    async fn only_a_power_on_command_and_the_plug_is_never_switched() {
+        let backend = TestBackend::start("on", Mode::Normal).await;
+        let shelly = FakeShelly::start().await;
+        backend.answer_plug(plug_settings(PLUG_PASSWORD));
+        let mut settings = plug_env(&shelly);
+        settings.push((
+            "POWER_ON_COMMAND",
+            "echo on-command >> \"$CALLS\"".to_owned(),
+        ));
+        let agent = Agent::start_with_plug(&backend.url(), 600, &as_pairs(&settings));
+        agent.wait_for(&[ON, "on-command"], PATIENCE).await;
+        backend.set("off");
+        agent.wait_for(&[ON, "on-command", OFF], PATIENCE).await;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+
+        assert_eq!(shelly.switches(), Vec::<(String, bool)>::new());
     }
 }

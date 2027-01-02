@@ -93,6 +93,7 @@ The issue says so, and the fail-safe depends on it: the agent must be able to sw
   - With commands configured, the function runs them (`sh -c`), as today.
   - Otherwise, with a Shelly plug, it runs `curl -fsS --max-time 5 --digest --config - -o /dev/null "http://$host/rpc/Switch.Set?id=0&on=$on"`, where `$host` is the address, or an IPv6 address in brackets (found in review, #73). The `user = "admin:…"` line comes from standard input, with `\` and `"` escaped for curl's config format.
   - The backoff, the first-failure log and the "kill the older switch" rule stay as they are.
+- **The plug's port:** the stored address has no port, as Shelly plugs answer on 80. The agent reads `PLUG_PORT` (default 80), which also serves a plug behind port forwarding, and lets the tests use a fake plug on a free port.
 - **Precedence:** commands win. The agent logs "POWER_ON_COMMAND/POWER_OFF_COMMAND are set: ignoring the plug settings from Jukelight" once.
 - **Alternatives:**
   - A `plug.netrc` written by the agent in `$XDG_RUNTIME_DIR`. Rejected: a file, even on tmpfs, is what the issue wants gone, and curl's config on standard input avoids it.

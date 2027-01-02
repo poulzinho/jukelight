@@ -25,14 +25,14 @@
 
 ## 3. The display agent, the docs and the acceptance (stack layer 3, DEV-82: host, docs, reference host)
 
-- [ ] 3.1 Plug settings in the agent. Write failing agent tests, against a local backend that also serves `/api/v1/agent/plug`, for every "Plug settings from Jukelight" scenario. Then ask for the settings in `power()` with `curl --config -` and keep them in shell variables. Verify with `cargo test -p jukelight --test display_agent` and shellcheck.
-- [ ] 3.2 Switching a Shelly plug. Write failing agent tests against a local fake Shelly that checks digest authentication, for every "Switch a Shelly plug" scenario, "Backend unreachable with plug settings", and "Commands win over plug settings". Use a `curl` wrapper on `PATH` that records each argument list, to check that the password and the token never appear. Then give the retry loop a switch function, and add the Shelly switch. Verify with the agent tests and shellcheck.
-- [ ] 3.3 Update the docs:
+- [x] 3.1 Plug settings in the agent. Write failing agent tests, against a local backend that also serves `/api/v1/agent/plug`, for every "Plug settings from Jukelight" scenario. Then ask for the settings in `power()` with `curl --config -` and keep them in shell variables. Verify with `cargo test -p jukelight --test display_agent` and shellcheck.
+- [x] 3.2 Switching a Shelly plug. Write failing agent tests against a local fake Shelly that checks digest authentication, for every "Switch a Shelly plug" scenario, "Backend unreachable with plug settings", and "Commands win over plug settings". Use a `curl` wrapper on `PATH` that records each argument list, to check that the password and the token never appear. Then give the retry loop a switch function, and add the Shelly switch. The agent gains `PLUG_PORT` (default 80), because the stored address has no port and a fake plug can't listen on 80 in the tests. Verify with the agent tests and shellcheck.
+- [x] 3.3 Update the docs:
   - `docs/reference-setup.md` section 7: set the plug up in the admin app; create the agent token; add `JUKELIGHT_AGENT_TOKEN` to `display-agent.env`; move from the commands and `plug.netrc`; the agent's log lines.
   - The agent's settings table.
   - README.
   - Check every command in the changed sections against the code.
-- [ ] 3.4 Acceptance on the reference host:
+- [x] 3.4 Acceptance on the reference host:
   - Back up the volume, then upgrade.
   - Set the plug in the admin app (the test shows a Gen 3 with authentication on), create an agent token, and put it in `display-agent.env`.
   - Install the new agent, and remove the commands and `plug.netrc`.
@@ -41,4 +41,11 @@
   - Put the commands back: they win, and the log says so once. Then remove them again.
   - Check the process list and journal for the password and the token.
   - Record the results on DEV-69.
+- [x] 3.6 CodeRabbit on #75 (fix before merging): a newer switch killed only the retry loop's helper shell, not the `curl` or command it started, so a late "on" could land after a newer "off", also with the power commands. Stop the whole tree of the older switch and wait for it before starting the next. Test: a slow power-on command stopped by a newer off never finishes.
+- [x] 3.7 CodeRabbit on #75: a plug password with a line break split curl's config line, and curl printed the rest in its error, into the journal. Write line breaks as `\n` escapes in the config line. Test: a password with a line break switches the plug and never reaches the log.
+- [x] 3.8 CodeRabbit on #75: an answer with status 200 whose body broke off replaced the kept settings. Keep them unless curl succeeded. Test: a cut-off answer keeps the last settings.
+- [x] 3.9 CodeRabbit on #75: other failures to get the plug settings (403 from another address, a storage error) were silent. Log each kind once with its status, saying for 403 to use `localhost` in `JUKELIGHT_URL`, and keep the settings. Test: a 403 is logged once.
+- [x] 3.10 CodeRabbit on #75: with only one power command set, the other direction fell back to the plug. When either command is set, use commands for both directions, and do nothing for a direction without one. Test: only a power-on command, and the plug is never switched.
+- [x] 3.11 CodeRabbit on #75: the guide didn't say how a corrected plug password takes effect, and the README used a passive sentence. Say to restart the agent after correcting the password, and reword the README.
+- [x] 3.12 Found in CI on #75: the IPv6 agent test sometimes found no switch. The test's check for secrets read every file in the agent's temporary folder, including the agent's stream pipe, and reading the pipe blocked until the agent wrote to it again. Read regular files only, and show what was seen when no switch is found.
 - [ ] 3.5 Verify the layer (as 1.6). Open the pull request and check that CI passes.

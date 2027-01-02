@@ -78,6 +78,7 @@ without a restart:
 | Speaker names | | Your names for speakers, by the name Music Assistant shows |
 | Speaker on the player's output | | The speaker plugged into the player's own output, shown under the player |
 | Music Assistant | | Its address, and a token Jukelight creates by logging in once (see below) |
+| Smart plug | | A Shelly (generation 2 or later): its address and password; the display agent switches it (see below) |
 
 **Upgrading from an older version:** on the first start, Jukelight imports
 `BLUOS_HOST`, `BLUOS_PORT`, `DISPLAY_GRACE_MINUTES`, `INPUT_DISPLAY_MINUTES`,
@@ -160,6 +161,13 @@ the grace period after it stops. A small display agent on the host
 follows that decision and switches the monitor, through its power saving or
 a smart plug. Without the agent, the screen simply stays on.
 [docs/reference-setup.md](docs/reference-setup.md) shows how to install it.
+
+Set up a Shelly plug (generation 2 or later) in the admin app, under
+Settings, Smart plug, with its address and password. Jukelight keeps the
+password encrypted. The agent, given a token from the admin app's display
+agent section, gets those settings and switches the plug itself, so it can
+still switch it off when Jukelight is down. Jukelight never switches the
+plug. Other plugs work with commands on the host instead.
 
 ## Reference setup
 
