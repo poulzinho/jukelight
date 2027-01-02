@@ -101,8 +101,10 @@ impl PlugSettings {
         Ok(self.status()?)
     }
 
-    /// The plug and its password, for the display agent only.
+    /// The plug and its password, for the display agent only. Both are
+    /// read under the lock writes take, so they belong together.
     pub fn for_agent(&self) -> Result<Option<AgentPlug>, StorageError> {
+        let _changing = self.changing.lock().unwrap_or_else(PoisonError::into_inner);
         let Some(plug) = self.settings.current().plug().cloned() else {
             return Ok(None);
         };
