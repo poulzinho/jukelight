@@ -49,7 +49,7 @@
   - `.env.example`: `MA_URL` and `MA_TOKEN` under "imported once", and `JUKELIGHT_SECRET_KEY`.
   - `docs/reference-setup.md`: a dedicated non-admin Music Assistant user; the secret key and how to keep it apart from the database; that neither `jukelight.db` nor `secret.key` goes into a bug report; removing old "Jukelight" tokens.
   - Check every command in the changed sections against the code.
-- [ ] 3.5 Acceptance on the reference host:
+- [x] 3.5 Acceptance on the reference host:
   - Upgrade with `MA_URL` and `MA_TOKEN` in `.env`: the kiosk keeps showing Music Assistant playback, the admin app shows the address and "Token set", and the next start logs both variables as ignored.
   - Check that `jukelight.db` holds no plain token.
   - Connect by login with a non-admin user.
