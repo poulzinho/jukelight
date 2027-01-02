@@ -27,6 +27,7 @@ pub struct Settings {
     speaker_names: BTreeMap<String, String>,
     output_speaker: Option<String>,
     music_assistant: Option<MusicAssistantAddress>,
+    plug: Option<Plug>,
 }
 
 /// Where the player answers.
@@ -57,6 +58,8 @@ pub struct SettingsChange {
     pub output_speaker: Option<Option<String>>,
     /// Music Assistant's address; changed only together with its token.
     pub music_assistant: Option<Option<String>>,
+    /// The smart plug's kind and host; its password is a secret.
+    pub plug: Option<Option<(PlugKind, String)>>,
 }
 
 /// Which setting a refusal is about.
@@ -69,6 +72,7 @@ pub enum SettingField {
     SpeakerNames,
     OutputSpeaker,
     MusicAssistantAddress,
+    PlugAddress,
 }
 
 /// One refused value: the setting and why. The reason never repeats a
@@ -94,6 +98,7 @@ impl Default for Settings {
             speaker_names: BTreeMap::new(),
             output_speaker: None,
             music_assistant: None,
+            plug: None,
         }
     }
 }
@@ -126,6 +131,11 @@ impl Settings {
     /// Where Music Assistant answers, if it is connected.
     pub fn music_assistant(&self) -> Option<&MusicAssistantAddress> {
         self.music_assistant.as_ref()
+    }
+
+    /// The smart plug, if one is set.
+    pub fn plug(&self) -> Option<&Plug> {
+        self.plug.as_ref()
     }
 
     /// These settings with `change` applied, or every refused value. All or
@@ -173,6 +183,16 @@ impl Settings {
             }
         }
 
+        if let Some(plug) = change.plug {
+            match plug
+                .map(|(kind, host)| PlugAddress::new(&host).map(|address| Plug { kind, address }))
+            {
+                None => next.plug = None,
+                Some(Ok(plug)) => next.plug = Some(plug),
+                Some(Err(fields)) => refused.extend(fields.fields),
+            }
+        }
+
         if refused.is_empty() {
             Ok(next)
         } else {
@@ -189,38 +209,19 @@ impl PlayerAddress {
     /// Refuses every invalid part.
     pub fn new(host: &str, port: u16) -> Result<Self, Refused> {
         let mut refused = Vec::new();
-        let host = host.trim();
-        let unbracketed = host
-            .strip_prefix('[')
-            .and_then(|host| host.strip_suffix(']'))
-            .unwrap_or(host);
-        let ipv6 = unbracketed.parse::<Ipv6Addr>().is_ok();
-        if host.is_empty() {
-            refused.push(refuse(SettingField::PlayerAddress, "required"));
-        } else if !ipv6
-            && (host.len() > MAX_HOST_CHARS
-                || !host
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_')))
-        {
-            refused.push(refuse(
-                SettingField::PlayerAddress,
-                "a host name or IP address, without a port, http:// or a path",
-            ));
-        }
+        let host = checked_host(SettingField::PlayerAddress, host)
+            .map_err(|field| refused.push(field))
+            .ok();
         if port == 0 {
             refused.push(refuse(
                 SettingField::PlayerPort,
                 "expected a port number from 1 to 65535",
             ));
         }
-        if !refused.is_empty() {
-            return Err(Refused { fields: refused });
+        match host {
+            Some(host) if refused.is_empty() => Ok(Self { host, port }),
+            _ => Err(Refused { fields: refused }),
         }
-        Ok(Self {
-            host: if ipv6 { unbracketed } else { host }.to_owned(),
-            port,
-        })
     }
 
     /// The host name or IP address, an IPv6 address without brackets.
@@ -231,6 +232,86 @@ impl PlayerAddress {
     pub fn port(&self) -> u16 {
         self.port
     }
+}
+
+/// A host name (letters, digits, `.`, `-` and `_`), an IPv4 address or an
+/// IPv6 address (with or without brackets), without a port, scheme, path
+/// or spaces: trimmed, an IPv6 address without brackets. The reason never
+/// repeats the value.
+fn checked_host(field: SettingField, host: &str) -> Result<String, RefusedField> {
+    let host = host.trim();
+    let unbracketed = host
+        .strip_prefix('[')
+        .and_then(|host| host.strip_suffix(']'))
+        .unwrap_or(host);
+    if unbracketed.parse::<Ipv6Addr>().is_ok() {
+        return Ok(unbracketed.to_owned());
+    }
+    if host.is_empty() {
+        return Err(refuse(field, "required"));
+    }
+    if host.len() > MAX_HOST_CHARS
+        || !host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+    {
+        return Err(refuse(
+            field,
+            "a host name or IP address, without a port, http:// or a path",
+        ));
+    }
+    Ok(host.to_owned())
+}
+
+/// The kinds of smart plug Jukelight knows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PlugKind {
+    /// A Shelly of generation 2 or later (RPC API, digest authentication).
+    ShellyGen2,
+}
+
+impl PlugKind {
+    /// The stored and published name.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ShellyGen2 => "shelly",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "shelly" => Some(Self::ShellyGen2),
+            _ => None,
+        }
+    }
+}
+
+/// Where the plug answers: a host, with the player's rules, and no port.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct PlugAddress {
+    host: String,
+}
+
+impl PlugAddress {
+    pub fn new(host: &str) -> Result<Self, Refused> {
+        checked_host(SettingField::PlugAddress, host)
+            .map(|host| Self { host })
+            .map_err(|field| Refused {
+                fields: vec![field],
+            })
+    }
+
+    /// The host name or IP address, an IPv6 address without brackets.
+    pub fn host(&self) -> &str {
+        &self.host
+    }
+}
+
+/// The smart plug that switches the monitor's power.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Plug {
+    pub kind: PlugKind,
+    pub address: PlugAddress,
 }
 
 impl MusicAssistantAddress {
@@ -351,6 +432,7 @@ impl SettingField {
             Self::SpeakerNames => "speaker names",
             Self::OutputSpeaker => "output speaker",
             Self::MusicAssistantAddress => "Music Assistant address",
+            Self::PlugAddress => "plug address",
         }
     }
 }
