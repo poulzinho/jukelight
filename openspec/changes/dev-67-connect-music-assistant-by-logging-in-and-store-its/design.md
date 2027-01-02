@@ -96,7 +96,7 @@ See proposal.md for why. The current state this design builds on:
 - **`adapter-music-assistant`** implements them with the existing `reqwest` client (no redirects, 5 s timeout, the same as the BluOS probe since #65).
   - Recognising a server uses `GET {url}/info`, which Music Assistant answers without a token with its `server_version`. It's checked against a recorded response before relying on it.
   - The token check runs the `providers` command.
-- **Discovery** reuses `mdns-sd` with `_mass._tcp.local.`. The shared browse loop moves into a small helper both adapters call, and the announcement filter stays pure and tested on recorded announcements.
+- **Discovery** uses `mdns-sd` with `_mass._tcp.local.`. The browse loop is a small copy of the BluOS adapter's: adapters don't depend on each other, and a shared crate for about 30 lines isn't worth it. The announcement filter stays pure, tested on announcements with the fields Music Assistant 2.10.6 announces. A server is listed by the `name` in its TXT record (or else its instance name), at its lowest IPv4 address and announced port.
 - **`application::MusicAssistantConnection`** (a service, its storage part built in layer 1) ties them together:
   - `store(address, token)` and `remove()` write the settings document and the token in one SQLite transaction, through the `SettingsWithSecret` port, under the settings service's lock. A failed write keeps the previous connection, stored and announced (found in review, #70).
   - Layer 2 adds `connect(address, Credentials::Login{..} | Credentials::Token(..))`, which gets or creates a token, tests it, then calls `store`.
@@ -165,4 +165,4 @@ See proposal.md for why. The current state this design builds on:
 
 ## Open Questions
 
-- Does Music Assistant 2.10's `/info` answer without a token on every install, including behind its own login? We'll check with a recorded response from the reference host in layer 2. If it doesn't, the probe recognises Music Assistant by the 401 body of `/api` instead. The specs don't change either way.
+None left. The one about `/info` was settled in layer 2 (task 2.1, 2026-12-31): Music Assistant 2.10.6 answers `GET /info` without a token, with `server_version` and `server_id`. `POST /api` and `POST /auth/login` without credentials answer 401. Its `_mass._tcp` announcement carries the same fields in its TXT record, on port 8095.

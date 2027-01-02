@@ -17,13 +17,16 @@ pub use admin::{
 pub use arbiter::arbitrate;
 pub use display::{DisplayController, DisplayHandle};
 pub use monitor::{DeviceSlot, PlayerHandle, PlayerMonitor, ProviderSlot};
-pub use music_assistant::{Connection, ConnectionStatus, MusicAssistantConnection, TokenState};
+pub use music_assistant::{
+    ConnectError, Connection, ConnectionStatus, Credentials, MusicAssistantConnection, TokenState,
+};
 pub use names::SpeakerNames;
 pub use ports::{
     AdminAccount, AdminRepository, AdminSession, ArtworkError, ArtworkId, ArtworkSize,
-    ArtworkSource, BrandLogos, Clock, DeviceMonitor, FoundPlayer, Image, NewSession,
-    PlayerDiscovery, PlayerProbe, ProbeError, ProbedPlayer, Secret, SecretName, SecretStore,
-    SecretValue, SessionProvider, SettingsRepository, SettingsWithSecret, StorageError,
-    SystemClock,
+    ArtworkSource, BrandLogos, Clock, DeviceMonitor, FoundPlayer, FoundServer, Image, LoginError,
+    MusicAssistantDiscovery, MusicAssistantLogin, MusicAssistantProbe, NewSession, PlayerDiscovery,
+    PlayerProbe, ProbeError, ProbedPlayer, Secret, SecretName, SecretStore, SecretValue,
+    ServerInfo, SessionProvider, SettingsRepository, SettingsWithSecret, StorageError, SystemClock,
+    TestError,
 };
 pub use settings::{ChangeError, Opened, SettingsService};

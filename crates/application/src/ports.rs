@@ -3,7 +3,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use futures::future::BoxFuture;
 use futures::stream::BoxStream;
 use jukelight_domain::{
-    ArtworkRef, Brand, Content, DeviceSnapshot, PlayerAddress, Settings, Timestamp,
+    ArtworkRef, Brand, Content, DeviceSnapshot, MusicAssistantAddress, PlayerAddress, Settings,
+    Timestamp,
 };
 
 /// Follows one device and reports what it is doing.
@@ -212,6 +213,70 @@ pub trait SecretStore: Send + Sync + 'static {
 
     /// Removes the secret; removing one that isn't set is fine.
     fn remove(&self, name: SecretName) -> Result<(), StorageError>;
+}
+
+/// Why Jukelight couldn't get a token by logging in to Music Assistant.
+/// Never holds a value that was sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum LoginError {
+    #[error("nothing answers at this address")]
+    NoAnswer,
+    #[error("the answer isn't from Music Assistant")]
+    NotMusicAssistant,
+    #[error("Music Assistant refused the username or password")]
+    WrongCredentials,
+    #[error("Music Assistant doesn't let this user create a token")]
+    NotAllowed,
+}
+
+/// Logs in to Music Assistant once and creates a long-lived token named
+/// "Jukelight". The password and the login's session token are dropped.
+pub trait MusicAssistantLogin: Send + Sync + 'static {
+    fn create_token(
+        &self,
+        address: &MusicAssistantAddress,
+        username: &str,
+        password: &Secret,
+    ) -> BoxFuture<'static, Result<Secret, LoginError>>;
+}
+
+/// A Music Assistant server that answered, and its version.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerInfo {
+    pub version: String,
+}
+
+/// Why a Music Assistant connection doesn't work.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum TestError {
+    #[error("nothing answers at this address")]
+    NoAnswer,
+    #[error("the answer isn't from Music Assistant")]
+    NotMusicAssistant,
+    #[error("Music Assistant refused the token")]
+    TokenRefused,
+}
+
+/// Checks that an address answers as Music Assistant and accepts a token.
+pub trait MusicAssistantProbe: Send + Sync + 'static {
+    fn test(
+        &self,
+        address: &MusicAssistantAddress,
+        token: &Secret,
+    ) -> BoxFuture<'static, Result<ServerInfo, TestError>>;
+}
+
+/// A Music Assistant server announced on the network.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FoundServer {
+    pub name: String,
+    pub address: MusicAssistantAddress,
+}
+
+/// Finds Music Assistant servers that announce themselves.
+pub trait MusicAssistantDiscovery: Send + Sync + 'static {
+    /// The servers announced within `wait`, each once.
+    fn discover(&self, wait: Duration) -> BoxFuture<'static, Vec<FoundServer>>;
 }
 
 /// Stores the settings and one secret together, all or nothing, so a

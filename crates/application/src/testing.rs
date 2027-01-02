@@ -7,16 +7,17 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use futures::stream::BoxStream;
-use futures::{StreamExt, stream};
+use futures::{FutureExt, StreamExt, stream};
 use jukelight_domain::{Brand, Content, DeviceSnapshot, Origin, Settings, Timestamp};
 use tokio::sync::{mpsc, watch};
 
 use std::collections::HashMap;
 
 use crate::{
-    AdminAccount, AdminRepository, AdminSession, Clock, DeviceMonitor, NewSession, Secret,
-    SecretName, SecretStore, SecretValue, SessionProvider, SettingsRepository, SettingsWithSecret,
-    StorageError,
+    AdminAccount, AdminRepository, AdminSession, Clock, DeviceMonitor, LoginError,
+    MusicAssistantLogin, MusicAssistantProbe, NewSession, Secret, SecretName, SecretStore,
+    SecretValue, ServerInfo, SessionProvider, SettingsRepository, SettingsWithSecret, StorageError,
+    TestError,
 };
 
 /// A provider whose claim and content are set by the test. Setting the
@@ -295,6 +296,99 @@ impl SettingsWithSecret for InMemorySettingsWithSecret {
             Some(secret) => self.secrets.put(name, secret),
             None => self.secrets.remove(name),
         }
+    }
+}
+
+/// Music Assistant for the connection service's tests: logging in and
+/// testing answer what the test set, optionally only once it opens the gate.
+pub struct FakeMusicAssistant {
+    login: Mutex<Result<Secret, LoginError>>,
+    test: Mutex<Result<ServerInfo, TestError>>,
+    gate: Arc<tokio::sync::Semaphore>,
+    gated: AtomicBool,
+    logins: AtomicU64,
+    tested: Mutex<Vec<Secret>>,
+}
+
+impl Default for FakeMusicAssistant {
+    fn default() -> Self {
+        Self {
+            login: Mutex::new(Ok(Secret::new("example-created-token"))),
+            test: Mutex::new(Ok(ServerInfo {
+                version: "2.10.6".into(),
+            })),
+            gate: Arc::new(tokio::sync::Semaphore::new(0)),
+            gated: AtomicBool::new(false),
+            logins: AtomicU64::new(0),
+            tested: Mutex::new(Vec::new()),
+        }
+    }
+}
+
+impl FakeMusicAssistant {
+    pub fn answer_login(&self, result: Result<Secret, LoginError>) {
+        *lock(&self.login) = result;
+    }
+
+    pub fn answer_test(&self, result: Result<ServerInfo, TestError>) {
+        *lock(&self.test) = result;
+    }
+
+    /// From now on, each login waits until [`Self::open`] lets it through.
+    pub fn hold_logins(&self) {
+        self.gated.store(true, Ordering::SeqCst);
+    }
+
+    /// Lets one held login through.
+    pub fn open(&self) {
+        self.gate.add_permits(1);
+    }
+
+    pub fn logins(&self) -> u64 {
+        self.logins.load(Ordering::SeqCst)
+    }
+
+    /// The tokens tested, oldest first.
+    pub fn tested(&self) -> Vec<Secret> {
+        lock(&self.tested).clone()
+    }
+}
+
+impl MusicAssistantLogin for FakeMusicAssistant {
+    fn create_token(
+        &self,
+        _address: &jukelight_domain::MusicAssistantAddress,
+        _username: &str,
+        _password: &Secret,
+    ) -> futures::future::BoxFuture<'static, Result<Secret, LoginError>> {
+        self.logins.fetch_add(1, Ordering::SeqCst);
+        let result = lock(&self.login).clone();
+        let gate = self
+            .gated
+            .load(Ordering::SeqCst)
+            .then(|| Arc::clone(&self.gate));
+        async move {
+            // Each permit lets one login through: it is used up, not returned.
+            if let Some(gate) = gate
+                && let Ok(permit) = gate.acquire().await
+            {
+                permit.forget();
+            }
+            result
+        }
+        .boxed()
+    }
+}
+
+impl MusicAssistantProbe for FakeMusicAssistant {
+    fn test(
+        &self,
+        _address: &jukelight_domain::MusicAssistantAddress,
+        token: &Secret,
+    ) -> futures::future::BoxFuture<'static, Result<ServerInfo, TestError>> {
+        lock(&self.tested).push(token.clone());
+        let result = lock(&self.test).clone();
+        async move { result }.boxed()
     }
 }
 
