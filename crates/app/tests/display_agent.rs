@@ -46,6 +46,10 @@ enum PlugAnswer {
     Refused,
     /// 503, as when Jukelight can't answer.
     Down,
+    /// Another error status, such as 403 from another address.
+    Status(u16),
+    /// Status 200, then a body that breaks off.
+    CutOff,
 }
 
 /// The agent token the test backend accepts.
@@ -184,6 +188,18 @@ async fn agent_plug(
     let answer = backend.plug.borrow().clone();
     match answer {
         PlugAnswer::Down => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+        PlugAnswer::Status(code) => StatusCode::from_u16(code).unwrap().into_response(),
+        PlugAnswer::CutOff => {
+            // The headers and the first part go out, then the body breaks off.
+            let parts = stream::once(async {
+                Ok::<_, std::io::Error>(axum::body::Bytes::from("kind shelly\naddr"))
+            })
+            .chain(stream::once(async {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                Err(std::io::Error::other("cut off"))
+            }));
+            axum::body::Body::from_stream(parts).into_response()
+        }
         PlugAnswer::Refused => StatusCode::UNAUTHORIZED.into_response(),
         PlugAnswer::Text(_)
             if authorization.as_deref() != Some(&format!("Bearer {AGENT_TOKEN}")) =>
@@ -918,6 +934,10 @@ fn digest_is_right(authorization: &str, password: &str) -> bool {
 
 impl FakeShelly {
     async fn start() -> Self {
+        Self::start_with_password(PLUG_PASSWORD).await
+    }
+
+    async fn start_with_password(password: &'static str) -> Self {
         let switches: Arc<Mutex<Vec<(String, bool)>>> = Arc::default();
         let recorded = Arc::clone(&switches);
         let app = Router::new().route(
@@ -942,7 +962,7 @@ impl FakeShelly {
                             return (StatusCode::UNAUTHORIZED, [(header::WWW_AUTHENTICATE, challenge)])
                                 .into_response();
                         };
-                        let right = digest_is_right(authorization, PLUG_PASSWORD);
+                        let right = digest_is_right(authorization, password);
                         recorded.lock().unwrap().push((on, right));
                         if right {
                             r#"{"was_on": false}"#.into_response()
@@ -1241,5 +1261,96 @@ mod switch_a_shelly_plug {
             "{}",
             agent.everything_visible()
         );
+    }
+}
+
+// Found in review (#75).
+mod found_in_review {
+    use super::*;
+
+    /// A newer switch stops the whole older one, the command it started too.
+    #[tokio::test]
+    async fn a_slow_power_on_command_stopped_by_a_newer_off_never_finishes() {
+        let backend = TestBackend::start("on", Mode::Normal).await;
+        let settings = [
+            ("POWER_ON_COMMAND", "sleep 1; echo old-on >> \"$CALLS\""),
+            ("POWER_OFF_COMMAND", "echo off-command >> \"$CALLS\""),
+        ];
+        let agent = Agent::start_with_settings(&backend.url(), 600, &settings);
+        agent.wait_for(&[ON], PATIENCE).await;
+        backend.set("off");
+        agent.wait_for(&[ON, OFF, "off-command"], PATIENCE).await;
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        assert_eq!(
+            agent.calls(),
+            [ON, OFF, "off-command"],
+            "the old on never finished"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_password_with_a_line_break_works_and_stays_out_of_the_log() {
+        let backend = TestBackend::start("on", Mode::Normal).await;
+        let shelly = FakeShelly::start_with_password("example\nplug-pass\"word\\").await;
+        backend.answer_plug(plug_settings("example\nplug-pass\"word\\"));
+        let agent = Agent::start_with_plug(&backend.url(), 600, &as_pairs(&plug_env(&shelly)));
+        shelly.wait_for(&["true"], PATIENCE).await;
+        let visible = agent.everything_visible();
+        assert!(
+            !visible.contains("plug-pass"),
+            "part of the password is visible: {visible}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_cut_off_answer_keeps_the_last_settings() {
+        let backend = TestBackend::start("on", Mode::Normal).await;
+        let shelly = FakeShelly::start().await;
+        backend.answer_plug(plug_settings(PLUG_PASSWORD));
+        let _agent = Agent::start_with_plug(&backend.url(), 600, &as_pairs(&plug_env(&shelly)));
+        shelly.wait_for(&["true"], PATIENCE).await;
+
+        backend.answer_plug(PlugAnswer::CutOff);
+        backend.set("off");
+
+        shelly.wait_for(&["true", "false"], PATIENCE).await;
+    }
+
+    #[tokio::test]
+    async fn a_403_is_logged_once_and_the_settings_stay() {
+        let backend = TestBackend::start("on", Mode::Normal).await;
+        let shelly = FakeShelly::start().await;
+        backend.answer_plug(plug_settings(PLUG_PASSWORD));
+        let agent = Agent::start_with_plug(&backend.url(), 600, &as_pairs(&plug_env(&shelly)));
+        shelly.wait_for(&["true"], PATIENCE).await;
+
+        backend.answer_plug(PlugAnswer::Status(403));
+        backend.set("off");
+        shelly.wait_for(&["true", "false"], PATIENCE).await;
+        backend.set("on");
+        shelly.wait_for(&["true", "false", "true"], PATIENCE).await;
+
+        let log = agent.log();
+        assert_eq!(log.matches("HTTP 403").count(), 1, "{log}");
+        assert!(log.contains("localhost"), "{log}");
+    }
+
+    #[tokio::test]
+    async fn only_a_power_on_command_and_the_plug_is_never_switched() {
+        let backend = TestBackend::start("on", Mode::Normal).await;
+        let shelly = FakeShelly::start().await;
+        backend.answer_plug(plug_settings(PLUG_PASSWORD));
+        let mut settings = plug_env(&shelly);
+        settings.push((
+            "POWER_ON_COMMAND",
+            "echo on-command >> \"$CALLS\"".to_owned(),
+        ));
+        let agent = Agent::start_with_plug(&backend.url(), 600, &as_pairs(&settings));
+        agent.wait_for(&[ON, "on-command"], PATIENCE).await;
+        backend.set("off");
+        agent.wait_for(&[ON, "on-command", OFF], PATIENCE).await;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+
+        assert_eq!(shelly.switches(), Vec::<(String, bool)>::new());
     }
 }
