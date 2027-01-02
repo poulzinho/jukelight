@@ -14,10 +14,10 @@ use tokio::sync::{mpsc, watch};
 use std::collections::HashMap;
 
 use crate::{
-    AdminAccount, AdminRepository, AdminSession, Clock, DeviceMonitor, LoginError,
-    MusicAssistantLogin, MusicAssistantProbe, NewSession, Secret, SecretName, SecretStore,
-    SecretValue, ServerInfo, SessionProvider, SettingsRepository, SettingsWithSecret, StorageError,
-    TestError,
+    AdminAccount, AdminRepository, AdminSession, AgentTokenRepository, Clock, DeviceMonitor,
+    LoginError, MusicAssistantLogin, MusicAssistantProbe, NewSession, Secret, SecretName,
+    SecretStore, SecretValue, ServerInfo, SessionProvider, SettingsRepository, SettingsWithSecret,
+    StorageError, StoredAgentToken, TestError,
 };
 
 /// A provider whose claim and content are set by the test. Setting the
@@ -389,6 +389,23 @@ impl MusicAssistantProbe for FakeMusicAssistant {
         lock(&self.tested).push(token.clone());
         let result = lock(&self.test).clone();
         async move { result }.boxed()
+    }
+}
+
+/// The agent token's hash, kept in memory.
+#[derive(Default)]
+pub struct InMemoryAgentToken {
+    stored: Mutex<Option<StoredAgentToken>>,
+}
+
+impl AgentTokenRepository for InMemoryAgentToken {
+    fn agent_token(&self) -> Result<Option<StoredAgentToken>, StorageError> {
+        Ok(lock(&self.stored).clone())
+    }
+
+    fn replace_agent_token(&self, token: &StoredAgentToken) -> Result<(), StorageError> {
+        *lock(&self.stored) = Some(token.clone());
+        Ok(())
     }
 }
 

@@ -323,3 +323,40 @@ fn the_plug_survives_reopening_and_older_documents_load_without_one() {
         assert_eq!(loaded.plug(), None, "version {version}");
     }
 }
+
+/// Spec: plug, "The agent token", against SQLite: the contract, and only the
+/// hash on disk.
+#[test]
+fn sqlite_agent_token_meets_the_contract_and_keeps_only_the_hash() {
+    use std::sync::Arc;
+
+    use jukelight_application::AgentTokens;
+    use jukelight_application::testing::FixedClock;
+    use jukelight_application::testing::contract::agent_token_repository_contract;
+
+    let folder = tempfile::tempdir().unwrap();
+    agent_token_repository_contract(&Database::open(folder.path()).unwrap());
+
+    let folder = tempfile::tempdir().unwrap();
+    let tokens = AgentTokens::new(
+        Arc::new(Database::open(folder.path()).unwrap()),
+        Arc::new(FixedClock::at(1_000_000)),
+    );
+    let (token, _) = tokens.create().unwrap();
+    drop(tokens);
+    for entry in std::fs::read_dir(folder.path()).unwrap() {
+        let bytes = std::fs::read(entry.unwrap().path()).unwrap();
+        assert!(
+            !bytes.windows(64).any(|w| w == token.expose().as_bytes()),
+            "the token is in a file of the data folder"
+        );
+    }
+    let reopened = AgentTokens::new(
+        Arc::new(Database::open(folder.path()).unwrap()),
+        Arc::new(FixedClock::at(1_000_000)),
+    );
+    assert!(
+        reopened.check(token.expose()).unwrap(),
+        "the token survives a restart"
+    );
+}

@@ -2,6 +2,7 @@
 //! services that turn device reports into the snapshot the kiosk shows.
 
 mod admin;
+mod agent_token;
 mod arbiter;
 mod display;
 mod monitor;
@@ -15,6 +16,7 @@ pub mod testing;
 pub use admin::{
     AdminError, AdminService, NewAdmin, SETUP_CODE_ALPHABET, Session, SetupState, SetupView,
 };
+pub use agent_token::AgentTokens;
 pub use arbiter::arbitrate;
 pub use display::{DisplayController, DisplayHandle};
 pub use monitor::{DeviceSlot, PlayerHandle, PlayerMonitor, ProviderSlot};
@@ -24,11 +26,11 @@ pub use music_assistant::{
 pub use names::SpeakerNames;
 pub use plug::{AgentPlug, PlugSettings, PlugStatus};
 pub use ports::{
-    AdminAccount, AdminRepository, AdminSession, ArtworkError, ArtworkId, ArtworkSize,
-    ArtworkSource, BrandLogos, Clock, DeviceMonitor, FoundPlayer, FoundServer, Image, LoginError,
-    MusicAssistantDiscovery, MusicAssistantLogin, MusicAssistantProbe, NewSession, PlayerDiscovery,
-    PlayerProbe, ProbeError, ProbedPlayer, Secret, SecretName, SecretStore, SecretValue,
-    ServerInfo, SessionProvider, SettingsRepository, SettingsWithSecret, StorageError, SystemClock,
-    TestError,
+    AdminAccount, AdminRepository, AdminSession, AgentTokenRepository, ArtworkError, ArtworkId,
+    ArtworkSize, ArtworkSource, BrandLogos, Clock, DeviceMonitor, FoundPlayer, FoundServer, Image,
+    LoginError, MusicAssistantDiscovery, MusicAssistantLogin, MusicAssistantProbe, NewSession,
+    PlayerDiscovery, PlayerProbe, ProbeError, ProbedPlayer, Secret, SecretName, SecretStore,
+    SecretValue, ServerInfo, SessionProvider, SettingsRepository, SettingsWithSecret, StorageError,
+    StoredAgentToken, SystemClock, TestError,
 };
 pub use settings::{ChangeError, Opened, SettingsService};

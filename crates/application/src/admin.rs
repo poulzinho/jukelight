@@ -391,7 +391,7 @@ fn same(a: &str, b: &str) -> bool {
             == 0
 }
 
-fn random_hex<const N: usize>() -> Result<String, StorageError> {
+pub(crate) fn random_hex<const N: usize>() -> Result<String, StorageError> {
     let mut bytes = [0u8; N];
     getrandom::fill(&mut bytes).map_err(|error| StorageError(error.to_string()))?;
     Ok(hex(&bytes))
@@ -410,7 +410,7 @@ fn verify_password(password: &str, hash: &str) -> bool {
         .is_ok()
 }
 
-fn token_hash(token: &str) -> String {
+pub(crate) fn token_hash(token: &str) -> String {
     hex(&Sha256::digest(token.as_bytes()))
 }
 
