@@ -1090,6 +1090,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "jukelight-adapter-shelly"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "futures",
+ "jukelight-application",
+ "jukelight-domain",
+ "reqwest",
+ "serde",
+ "tokio",
+]
+
+[[package]]
 name = "jukelight-adapter-sqlite"
 version = "0.1.0"
 dependencies = [
