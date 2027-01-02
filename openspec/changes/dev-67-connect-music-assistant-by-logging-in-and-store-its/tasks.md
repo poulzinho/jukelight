@@ -43,7 +43,7 @@
 
 - [x] 3.1 Add the Music Assistant routes to the admin app's fake backend (`src/test/backend.ts`) and `api.ts`. Then write failing component tests for "Music Assistant step", "Music Assistant skipped", "Done", "Not connected", "Connected", "Wrong password" (the password field is emptied) and "Unreadable token". Verify with `npm test` in `web/admin`.
 - [x] 3.2 Build `views/MusicAssistant.tsx`: found servers, a typed address, log in or paste a token, and stale answers dropped. Add the optional wizard step ("Step N of 3") and the settings page section, with every text through `t()`. Extend the pseudo-locale test to the new view. Verify with the admin app's lint, typecheck and unit tests.
-- [x] 3.3 Extend the Playwright tests with the Music Assistant step and section. They run against the real backend, with two local fakes in `e2e/fakes.ts`: a player that answers Jukelight's test, so the wizard reaches the step (then skipped), and a Music Assistant that serves the recorded answers from 2.1, so the settings page connects by login (after a refused one) and disconnects. The search steps accept either outcome, so the tests pass on a home network too. Verify with `npx playwright test` in `web/admin`.
+- [x] 3.3 Extend the Playwright tests with the Music Assistant step and section. They run against the real backend, with two local fakes in `e2e/fakes.ts`. A fake player answers Jukelight's test, so the wizard reaches the step, which the test then skips. A fake Music Assistant serves the recorded answers from 2.1. With it, the settings page refuses a wrong password, connects by login, and disconnects. The search steps accept either outcome, so the tests also pass on a home network. Verify with `npx playwright test` in `web/admin`.
 - [x] 3.4 Update the docs:
   - README: the settings table, the Music Assistant section, the upgrade note.
   - `.env.example`: `MA_URL` and `MA_TOKEN` under "imported once", and `JUKELIGHT_SECRET_KEY`.
@@ -57,4 +57,9 @@
   - Start with another `JUKELIGHT_SECRET_KEY`: the admin app asks to connect again.
   - Record the results on DEV-67.
 - [x] 3.7 Found in CI (3.6): the phone run of "connect Music Assistant by login, then disconnect" timed out after its last step. Stopping the fake Music Assistant waited for Jukelight's kept-open connections to end. Close them when a fake stops (`closeAllConnections`). Verified with three full browser runs.
-- [x] 3.6 Verify the layer (as 1.10). Open the pull request and check that CI passes.
+- [x] 3.8 CodeRabbit on #72: with `LOG_LEVEL=debug`, a failed artwork request logged its URL, which holds the player's address, though the docs now say logs keep addresses out. Drop the URL from the artwork adapter's errors (`without_url()`, as the BluOS and Music Assistant adapters do). Test: a failed artwork request's error holds no address.
+- [x] 3.9 CodeRabbit on #72: the setup guide said to remove `MA_URL` and `MA_TOKEN` once the token is set, and offered restoring a volume backup that it never asked for. Say to keep both in `.env` until you're happy with the new version, and to back up the data volume before upgrading, with the command.
+- [x] 3.10 CodeRabbit on #72: task 3.3 has one long sentence about both fakes. Give each fake and what its test shows a sentence of its own.
+- [ ] 3.11 CodeRabbit on #72: a connect that succeeded after the address was edited was dropped, so the settings section kept showing the old connection until a reload. Pass every stored connection on to the section, and drop only the stale form's messages and navigation. Test: an edit during a connect, then the section shows what was stored.
+- [ ] 3.12 CodeRabbit on #72: a cancelled form's connect could still close a newly opened form. Invalidate the form's attempts when it closes. Test: cancel during a connect, open the form again, and it stays open with its input when the old connect answers.
+- [ ] 3.6 Verify the layer (as 1.10). Open the pull request and check that CI passes.

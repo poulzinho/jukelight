@@ -239,6 +239,22 @@ it notices the new kiosk build and reloads once. An update without kiosk
 changes doesn't reload it. If the kiosk ever keeps showing the old version,
 see [Troubleshooting](#troubleshooting).
 
+**Before an upgrade, back up the data volume.** A newer Jukelight may store
+its settings in a form an older one can't read, so going back needs the
+volume as it was:
+
+```sh
+docker compose stop jukelight
+mkdir -p ~/jukelight-backup
+docker run --rm -v jukelight_jukelight-data:/data:ro -v ~/jukelight-backup:/backup \
+  alpine tar czf /backup/jukelight-data.tgz -C /data .
+```
+
+To restore it, stop Jukelight, empty the volume and unpack the file into it
+the same way (`tar xzf /backup/jukelight-data.tgz -C /data`, with the
+volume mounted without `:ro`). The backup holds `secret.key`, if Jukelight
+created one: keep it as safe as `.env`.
+
 **Upgrading from a version without the admin app.** Pull, then
 `docker compose up --build -d` as usual: the new compose file adds the data
 volume and host networking. On the first start, Jukelight imports
@@ -249,16 +265,17 @@ app's address and the code: create the admin there. From then on,
 Jukelight ignores those variables and logs each one still set; change them
 in the admin app. `MA_URL` and `MA_TOKEN` are imported the same way, the
 token encrypted; an install that already has the admin app imports just
-those two, once. Once the admin app shows Music Assistant with "Token
-set", remove both from `.env`.
+those two, once. Keep both in `.env` until you're happy with the new
+version: an older version reads Music Assistant from them. Then remove
+them; the admin app shows Music Assistant with "Token set" without them.
 
 To go back to a version without the admin app, check out that version and
 `docker compose up --build -d`: it ignores the data volume and reads `.env`
 again. So keep `.env` until you're happy with the new version. A version
 that has the admin app but no stored Music Assistant connection refuses
-the newer settings in the volume: restore the volume from before the
-upgrade, or delete it (`docker compose down -v`) and set Jukelight up
-again.
+the newer settings in the volume: restore the backup from before the
+upgrade (see above), or delete the volume (`docker compose down -v`) and
+set Jukelight up again.
 
 For a private copy of the repository, give the host a read-only deploy key
 (an SSH key added under the repository's Settings, Deploy keys, without
