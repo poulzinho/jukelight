@@ -32,7 +32,7 @@
   - The agent's settings table.
   - README.
   - Check every command in the changed sections against the code.
-- [ ] 3.4 Acceptance on the reference host:
+- [x] 3.4 Acceptance on the reference host:
   - Back up the volume, then upgrade.
   - Set the plug in the admin app (the test shows a Gen 3 with authentication on), create an agent token, and put it in `display-agent.env`.
   - Install the new agent, and remove the commands and `plug.netrc`.
