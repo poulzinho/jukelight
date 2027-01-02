@@ -7,6 +7,7 @@ mod display;
 mod monitor;
 mod music_assistant;
 mod names;
+mod plug;
 mod ports;
 mod settings;
 pub mod testing;
@@ -21,6 +22,7 @@ pub use music_assistant::{
     ConnectError, Connection, ConnectionStatus, Credentials, MusicAssistantConnection, TokenState,
 };
 pub use names::SpeakerNames;
+pub use plug::{AgentPlug, PlugSettings, PlugStatus};
 pub use ports::{
     AdminAccount, AdminRepository, AdminSession, ArtworkError, ArtworkId, ArtworkSize,
     ArtworkSource, BrandLogos, Clock, DeviceMonitor, FoundPlayer, FoundServer, Image, LoginError,

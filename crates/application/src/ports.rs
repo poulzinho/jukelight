@@ -177,6 +177,7 @@ impl std::fmt::Debug for Secret {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SecretName {
     MusicAssistantToken,
+    PlugPassword,
 }
 
 impl SecretName {
@@ -184,6 +185,7 @@ impl SecretName {
     pub fn key(self) -> &'static str {
         match self {
             Self::MusicAssistantToken => "music-assistant/token",
+            Self::PlugPassword => "plug/password",
         }
     }
 
@@ -191,6 +193,7 @@ impl SecretName {
     pub fn label(self) -> &'static str {
         match self {
             Self::MusicAssistantToken => "Music Assistant token",
+            Self::PlugPassword => "plug password",
         }
     }
 }
