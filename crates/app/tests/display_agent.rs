@@ -168,7 +168,10 @@ async fn display(
     Sse::new(events).keep_alive(keep_alive)
 }
 
-async fn agent_plug(State(backend): State<Backend>, headers: HeaderMap) -> axum::response::Response {
+async fn agent_plug(
+    State(backend): State<Backend>,
+    headers: HeaderMap,
+) -> axum::response::Response {
     let authorization = headers
         .get(header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
@@ -182,7 +185,9 @@ async fn agent_plug(State(backend): State<Backend>, headers: HeaderMap) -> axum:
     match answer {
         PlugAnswer::Down => StatusCode::SERVICE_UNAVAILABLE.into_response(),
         PlugAnswer::Refused => StatusCode::UNAUTHORIZED.into_response(),
-        PlugAnswer::Text(_) if authorization.as_deref() != Some(&format!("Bearer {AGENT_TOKEN}")) => {
+        PlugAnswer::Text(_)
+            if authorization.as_deref() != Some(&format!("Bearer {AGENT_TOKEN}")) =>
+        {
             StatusCode::UNAUTHORIZED.into_response()
         }
         PlugAnswer::Text(text) => text.into_response(),
@@ -387,7 +392,14 @@ impl Agent {
             .env("RETRY_SECONDS", "1")
             .env("SILENCE_SECONDS", silence_seconds.to_string())
             .env("FAILSAFE_SECONDS", failsafe_seconds.to_string())
-            .env("TMPDIR", if record_curl { dir.join("tmp") } else { std::env::temp_dir() })
+            .env(
+                "TMPDIR",
+                if record_curl {
+                    dir.join("tmp")
+                } else {
+                    std::env::temp_dir()
+                },
+            )
             .stdout(Stdio::null())
             .stderr(std::fs::File::create(dir.join("log")).unwrap())
             // Its own process group, so stopping it also stops its curl.
@@ -869,10 +881,13 @@ const PLUG_PASSWORD: &str = "example-plug-password";
 
 fn sha256_hex(text: &str) -> String {
     use sha2::{Digest, Sha256};
+    use std::fmt::Write as _;
     Sha256::digest(text.as_bytes())
         .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+        .fold(String::new(), |mut hex, byte| {
+            let _ = write!(hex, "{byte:02x}");
+            hex
+        })
 }
 
 /// Whether `authorization` is a digest answer for `admin` and `password`.
@@ -988,7 +1003,10 @@ fn plug_env(shelly: &FakeShelly) -> Vec<(&'static str, String)> {
 }
 
 fn as_pairs<'a>(settings: &'a [(&'static str, String)]) -> Vec<(&'static str, &'a str)> {
-    settings.iter().map(|(key, value)| (*key, value.as_str())).collect()
+    settings
+        .iter()
+        .map(|(key, value)| (*key, value.as_str()))
+        .collect()
 }
 
 // Spec: display-agent, "Plug settings from Jukelight".
@@ -1004,7 +1022,12 @@ mod plug_settings_from_jukelight {
 
         shelly.wait_for(&["true"], PATIENCE).await;
         assert_eq!(
-            backend.plug_requests().first().cloned().flatten().as_deref(),
+            backend
+                .plug_requests()
+                .first()
+                .cloned()
+                .flatten()
+                .as_deref(),
             Some(format!("Bearer {AGENT_TOKEN}").as_str())
         );
     }
@@ -1067,7 +1090,12 @@ mod plug_settings_from_jukelight {
         backend.set("on");
         shelly.wait_for(&["true", "false", "true"], PATIENCE).await;
 
-        assert_eq!(agent.log().matches("refused the agent token").count(), 1, "{}", agent.log());
+        assert_eq!(
+            agent.log().matches("refused the agent token").count(),
+            1,
+            "{}",
+            agent.log()
+        );
     }
 }
 
@@ -1105,8 +1133,17 @@ mod switch_a_shelly_plug {
 
         let refused = shelly.switches();
         assert!(refused.iter().all(|(_, right)| !right));
-        assert_eq!(refused.len(), 3, "after waits of 1 and 2 seconds: {refused:?}");
-        assert_eq!(agent.log().matches("failed; retrying").count(), 1, "{}", agent.log());
+        assert_eq!(
+            refused.len(),
+            3,
+            "after waits of 1 and 2 seconds: {refused:?}"
+        );
+        assert_eq!(
+            agent.log().matches("failed; retrying").count(),
+            1,
+            "{}",
+            agent.log()
+        );
     }
 
     #[tokio::test]
@@ -1120,9 +1157,18 @@ mod switch_a_shelly_plug {
         shelly.wait_for(&["true", "false"], PATIENCE).await;
 
         let visible = agent.everything_visible();
-        assert!(visible.contains("Switch.Set"), "the curl calls were recorded: {visible}");
-        assert!(!visible.contains(PLUG_PASSWORD), "the password is visible: {visible}");
-        assert!(!visible.contains(AGENT_TOKEN), "the token is visible: {visible}");
+        assert!(
+            visible.contains("Switch.Set"),
+            "the curl calls were recorded: {visible}"
+        );
+        assert!(
+            !visible.contains(PLUG_PASSWORD),
+            "the password is visible: {visible}"
+        );
+        assert!(
+            !visible.contains(AGENT_TOKEN),
+            "the token is visible: {visible}"
+        );
     }
 
     #[tokio::test]
@@ -1144,13 +1190,22 @@ mod switch_a_shelly_plug {
         let shelly = FakeShelly::start().await;
         backend.answer_plug(plug_settings(PLUG_PASSWORD));
         let mut settings = plug_env(&shelly);
-        settings.push(("POWER_ON_COMMAND", "echo power-on-command >> \"$CALLS\"".to_owned()));
-        settings.push(("POWER_OFF_COMMAND", "echo power-off-command >> \"$CALLS\"".to_owned()));
+        settings.push((
+            "POWER_ON_COMMAND",
+            "echo power-on-command >> \"$CALLS\"".to_owned(),
+        ));
+        settings.push((
+            "POWER_OFF_COMMAND",
+            "echo power-off-command >> \"$CALLS\"".to_owned(),
+        ));
         let agent = Agent::start_with_plug(&backend.url(), 600, &as_pairs(&settings));
         agent.wait_for(&[ON, "power-on-command"], PATIENCE).await;
         backend.set("off");
         agent
-            .wait_for(&[ON, "power-on-command", OFF, "power-off-command"], PATIENCE)
+            .wait_for(
+                &[ON, "power-on-command", OFF, "power-off-command"],
+                PATIENCE,
+            )
             .await;
 
         assert_eq!(shelly.switches(), Vec::<(String, bool)>::new());
@@ -1180,7 +1235,9 @@ mod switch_a_shelly_plug {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         assert!(
-            agent.everything_visible().contains("http://[fd00::60]:9/rpc/Switch.Set?id=0&on=true"),
+            agent
+                .everything_visible()
+                .contains("http://[fd00::60]:9/rpc/Switch.Set?id=0&on=true"),
             "{}",
             agent.everything_visible()
         );
