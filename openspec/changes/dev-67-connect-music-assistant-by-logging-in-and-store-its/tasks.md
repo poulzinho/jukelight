@@ -56,4 +56,5 @@
   - Disconnect and connect again while music plays: the kiosk follows within 2 seconds.
   - Start with another `JUKELIGHT_SECRET_KEY`: the admin app asks to connect again.
   - Record the results on DEV-67.
+- [x] 3.7 Found in CI (3.6): the phone run of "connect Music Assistant by login, then disconnect" timed out after its last step. Stopping the fake Music Assistant waited for Jukelight's kept-open connections to end. Close them when a fake stops (`closeAllConnections`). Verified with three full browser runs.
 - [ ] 3.6 Verify the layer (as 1.10). Open the pull request and check that CI passes.

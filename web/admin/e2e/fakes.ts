@@ -28,7 +28,13 @@ async function serve(handle: (request: IncomingMessage, body: string, response: 
     host: '127.0.0.1',
     port,
     url: `http://127.0.0.1:${port}`,
-    stop: () => new Promise((resolve) => server.close(() => resolve())),
+    // Jukelight's client keeps connections open for reuse; close them, or
+    // `close` waits for them to time out.
+    stop: () =>
+      new Promise((resolve) => {
+        server.close(() => resolve())
+        server.closeAllConnections()
+      }),
   }
 }
 
