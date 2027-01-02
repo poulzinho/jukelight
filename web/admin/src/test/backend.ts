@@ -1,9 +1,12 @@
 import { vi } from 'vitest'
 import type {
+  AgentTokenStatus,
   FoundPlayer,
   FoundServer,
   MusicAssistantStatus,
+  PlugStatus,
   ProbedPlayer,
+  ProbedPlug,
   Settings,
 } from '../api.ts'
 
@@ -31,6 +34,14 @@ export interface BackendState {
   connects: Record<string, unknown>[]
   /** When set, a connect answers only once this settles. */
   connectGate?: Promise<void> | undefined
+  plug: PlugStatus
+  /** A tested plug address's answer, or why the test failed. */
+  plugProbe: (address: string) => ProbedPlug | 'no-answer' | 'not-a-shelly' | 'shelly-gen-1'
+  /** Plug stores as sent, passwords included. */
+  plugStores: Record<string, unknown>[]
+  agentToken: AgentTokenStatus
+  /** The tokens created, in order. */
+  agentTokens: string[]
 }
 
 export const EXAMPLE_SERVERS: FoundServer[] = [
@@ -85,6 +96,18 @@ export function fakeBackend(overrides: Partial<BackendState> = {}): BackendState
           ? 'token-refused'
           : 'wrong-credentials',
     connects: [],
+    plug: { kind: null, address: null, password: 'not-set' },
+    plugProbe: (address) =>
+      address === '192.168.1.60'
+        ? { generation: 3, model: 'S3PL-30110EU', authentication: true }
+        : address === '192.168.1.61'
+          ? 'shelly-gen-1'
+          : address === '192.168.1.62'
+            ? 'not-a-shelly'
+            : 'no-answer',
+    plugStores: [],
+    agentToken: { exists: false, createdAt: null },
+    agentTokens: [],
     ...overrides,
   }
 
@@ -157,6 +180,37 @@ export function fakeBackend(overrides: Partial<BackendState> = {}): BackendState
         case 'DELETE /api/v1/admin/music-assistant':
           state.musicAssistant = { address: null, token: 'not-set' }
           return json(200, state.musicAssistant)
+        case 'GET /api/v1/admin/plug':
+          return json(200, state.plug)
+        case 'PUT /api/v1/admin/plug': {
+          state.plugStores.push(body)
+          const address = String(body.address ?? '').trim()
+          if (address === '' || address.includes(':') || address.includes('/')) {
+            return json(422, {
+              errors: [{ field: 'address', message: 'a host name or IP address, without a port, http:// or a path' }],
+            })
+          }
+          const password = body.password ? 'set' : state.plug.password
+          state.plug = { kind: 'shelly', address, password }
+          return json(200, state.plug)
+        }
+        case 'DELETE /api/v1/admin/plug':
+          state.plug = { kind: null, address: null, password: 'not-set' }
+          return json(200, state.plug)
+        case 'POST /api/v1/admin/plug/test': {
+          const answer = state.plugProbe(String(body.address))
+          return typeof answer === 'string'
+            ? json(422, { reason: answer, error: answer })
+            : json(200, answer)
+        }
+        case 'GET /api/v1/admin/agent-token':
+          return json(200, state.agentToken)
+        case 'POST /api/v1/admin/agent-token': {
+          const token = `${state.agentTokens.length + 1}`.padStart(64, 'a')
+          state.agentTokens.push(token)
+          state.agentToken = { exists: true, createdAt: 1_767_225_600_000 }
+          return json(201, { token, createdAt: state.agentToken.createdAt })
+        }
         case 'PUT /api/v1/admin/settings': {
           const grace = body.graceMinutes
           if (typeof grace === 'number' && grace > 1440) {

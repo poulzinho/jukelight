@@ -174,4 +174,31 @@ describe('no text in components', () => {
     await screen.findByText(/The token can't be read/)
     expect(unmarkedTexts()).toEqual([])
   })
+
+  it('the smart plug section, tested, and the display agent section with a new token', async () => {
+    const backend = fakeBackend({ admin: true, loggedIn: true })
+    backend.settings.player = { host: '192.168.1.40', port: 11000 }
+    render(<App />)
+    await user().type(await screen.findByLabelText('⟦Plug address⟧'), '192.168.1.60')
+    await user().click(screen.getByRole('button', { name: '⟦Test⟧' }))
+    await screen.findByText(/A Shelly of generation 3 answers/)
+    await user().click(screen.getByRole('button', { name: '⟦Create a token⟧' }))
+    await screen.findByText(/Copy this line into/)
+    expect(unmarkedTexts()).toEqual([])
+  })
+
+  it('the smart plug section with a stored plug and a failed test', async () => {
+    const backend = fakeBackend({
+      admin: true,
+      loggedIn: true,
+      plug: { kind: 'shelly', address: '192.168.1.99', password: 'unreadable' },
+      agentToken: { exists: true, createdAt: 1_767_225_600_000 },
+    })
+    backend.settings.player = { host: '192.168.1.40', port: 11000 }
+    render(<App />)
+    await screen.findByText(/The password can't be read/)
+    await user().click(screen.getByRole('button', { name: '⟦Test⟧' }))
+    await screen.findByText(/Nothing answers at/)
+    expect(unmarkedTexts()).toEqual([])
+  })
 })
