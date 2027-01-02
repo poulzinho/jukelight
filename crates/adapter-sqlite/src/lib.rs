@@ -3,6 +3,7 @@
 //! SQLite's `user_version` as the schema version.
 
 mod admin;
+mod agent_token;
 mod secrets;
 mod settings;
 
@@ -22,6 +23,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0001_settings.sql"),
     include_str!("migrations/0002_admin.sql"),
     include_str!("migrations/0003_secrets.sql"),
+    include_str!("migrations/0004_agent_token.sql"),
 ];
 
 /// Jukelight's database. One connection, used by one call at a time: a

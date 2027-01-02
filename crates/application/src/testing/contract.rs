@@ -14,11 +14,12 @@ use futures::StreamExt;
 use futures::stream::BoxStream;
 use std::collections::BTreeMap;
 
-use jukelight_domain::{Content, DeviceSnapshot, Settings, SettingsChange, Timestamp};
+use jukelight_domain::{Content, DeviceSnapshot, PlugKind, Settings, SettingsChange, Timestamp};
 
 use crate::{
-    AdminAccount, AdminRepository, AdminSession, DeviceMonitor, NewSession, Secret, SecretName,
-    SecretStore, SecretValue, SessionProvider, SettingsRepository,
+    AdminAccount, AdminRepository, AdminSession, AgentTokenRepository, DeviceMonitor, NewSession,
+    Secret, SecretName, SecretStore, SecretValue, SessionProvider, SettingsRepository,
+    StoredAgentToken,
 };
 
 /// How long the contract waits for an expected snapshot.
@@ -203,6 +204,7 @@ pub fn settings_repository_contract(repository: &dyn SettingsRepository) {
             ])),
             output_speaker: Some(Some("Example Speaker".into())),
             music_assistant: Some(Some("http://192.168.1.50:8095".into())),
+            plug: Some(Some((PlugKind::ShellyGen2, "192.168.1.60".into()))),
         })
         .expect("valid example settings");
     repository.save(&full).expect("save the settings");
@@ -426,4 +428,32 @@ pub fn secret_store_contract(store: &dyn SecretStore) {
     store.put(name, &unusual).expect("store a long secret");
     assert_eq!(read("read the long secret"), SecretValue::Set(unusual));
     store.remove(name).expect("clean up");
+}
+
+/// What every [`AgentTokenRepository`] must do (spec: plug, "The agent
+/// token"): nothing at first, then one token's hash, replaced by the next.
+pub fn agent_token_repository_contract(repository: &dyn AgentTokenRepository) {
+    assert_eq!(
+        repository.agent_token().expect("read an empty repository"),
+        None,
+        "no agent token at first"
+    );
+    let first = StoredAgentToken {
+        hash: "a".repeat(64),
+        created_at: Timestamp::from_millis(1_000),
+    };
+    repository
+        .replace_agent_token(&first)
+        .expect("store a token");
+    assert_eq!(repository.agent_token().expect("read it"), Some(first));
+    let second = StoredAgentToken {
+        hash: "b".repeat(64),
+        created_at: Timestamp::from_millis(2_000),
+    };
+    repository.replace_agent_token(&second).expect("replace it");
+    assert_eq!(
+        repository.agent_token().expect("read the replacement"),
+        Some(second),
+        "one token at a time"
+    );
 }

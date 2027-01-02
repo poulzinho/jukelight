@@ -256,7 +256,7 @@ fn a_version_1_document_loads_and_says_it_predates_music_assistant() {
             row.get(0)
         })
         .unwrap();
-    assert_eq!(version, 2);
+    assert_eq!(version, 3, "saved in the current version");
 }
 
 #[test]
@@ -273,10 +273,90 @@ fn an_unknown_version_is_still_refused() {
     rusqlite::Connection::open(folder.path().join(DATABASE_FILE))
         .unwrap()
         .execute(
-            "INSERT INTO settings (id, version, document) VALUES (1, 3, '{}')",
+            "INSERT INTO settings (id, version, document) VALUES (1, 4, '{}')",
             [],
         )
         .unwrap();
     let error = Database::open(folder.path()).unwrap().load().unwrap_err();
-    assert!(error.to_string().contains("version 3"), "{error}");
+    assert!(error.to_string().contains("version 4"), "{error}");
+}
+
+/// Spec: configuration, "Stored settings" ("Plug settings survive a
+/// restart"), and documents of versions 1 and 2 still loading.
+#[test]
+fn the_plug_survives_reopening_and_older_documents_load_without_one() {
+    use jukelight_domain::PlugKind;
+
+    let folder = tempfile::tempdir().unwrap();
+    let with_plug = Settings::default()
+        .change(SettingsChange {
+            plug: Some(Some((PlugKind::ShellyGen2, "192.168.1.60".into()))),
+            ..SettingsChange::default()
+        })
+        .unwrap();
+    Database::open(folder.path())
+        .unwrap()
+        .save(&with_plug)
+        .unwrap();
+    assert_eq!(
+        Database::open(folder.path()).unwrap().load().unwrap(),
+        Some(with_plug)
+    );
+
+    for version in [1, 2] {
+        let folder = tempfile::tempdir().unwrap();
+        drop(Database::open(folder.path()).unwrap());
+        rusqlite::Connection::open(folder.path().join(DATABASE_FILE))
+            .unwrap()
+            .execute(
+                "INSERT INTO settings (id, version, document) VALUES (1, ?1, \
+                 '{\"player\": null, \"graceMinutes\": 10, \"inputLimitMinutes\": 90, \
+                 \"speakerNames\": {}, \"outputSpeaker\": null}')",
+                [version],
+            )
+            .unwrap();
+        let loaded = Database::open(folder.path())
+            .unwrap()
+            .load()
+            .unwrap()
+            .unwrap();
+        assert_eq!(loaded.plug(), None, "version {version}");
+    }
+}
+
+/// Spec: plug, "The agent token", against SQLite: the contract, and only the
+/// hash on disk.
+#[test]
+fn sqlite_agent_token_meets_the_contract_and_keeps_only_the_hash() {
+    use std::sync::Arc;
+
+    use jukelight_application::AgentTokens;
+    use jukelight_application::testing::FixedClock;
+    use jukelight_application::testing::contract::agent_token_repository_contract;
+
+    let folder = tempfile::tempdir().unwrap();
+    agent_token_repository_contract(&Database::open(folder.path()).unwrap());
+
+    let folder = tempfile::tempdir().unwrap();
+    let tokens = AgentTokens::new(
+        Arc::new(Database::open(folder.path()).unwrap()),
+        Arc::new(FixedClock::at(1_000_000)),
+    );
+    let (token, _) = tokens.create().unwrap();
+    drop(tokens);
+    for entry in std::fs::read_dir(folder.path()).unwrap() {
+        let bytes = std::fs::read(entry.unwrap().path()).unwrap();
+        assert!(
+            !bytes.windows(64).any(|w| w == token.expose().as_bytes()),
+            "the token is in a file of the data folder"
+        );
+    }
+    let reopened = AgentTokens::new(
+        Arc::new(Database::open(folder.path()).unwrap()),
+        Arc::new(FixedClock::at(1_000_000)),
+    );
+    assert!(
+        reopened.check(token.expose()).unwrap(),
+        "the token survives a restart"
+    );
 }

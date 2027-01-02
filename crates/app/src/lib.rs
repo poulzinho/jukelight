@@ -16,8 +16,8 @@ use jukelight_adapter_fake::FakeDevice;
 use jukelight_adapter_http::{AdminApi, HttpConfig, admin_router, router_with_shutdown};
 use jukelight_adapter_music_assistant::{MdnsServerDiscovery, MusicAssistantClient};
 use jukelight_application::{
-    AdminService, Clock, DeviceMonitor, DisplayController, MusicAssistantConnection, PlayerMonitor,
-    SecretStore, SessionProvider, SystemClock,
+    AdminService, AgentTokens, Clock, DeviceMonitor, DisplayController, MusicAssistantConnection,
+    PlayerMonitor, PlugSettings, SecretStore, SessionProvider, SystemClock,
 };
 
 pub use crate::admin::{admin_addresses, local_admin_addresses, reset_admin};
@@ -62,7 +62,7 @@ pub async fn run(config: Config) -> Result<(), RunError> {
     }
     let settings_service = Arc::new(settings.service);
     let admin = Arc::new(AdminService::new(
-        settings.database,
+        Arc::clone(&settings.database) as _,
         settings_service.subscribe(),
         fake.is_some(),
         Arc::clone(&clock),
@@ -70,8 +70,14 @@ pub async fn run(config: Config) -> Result<(), RunError> {
     let music_assistant = Arc::new(MusicAssistantConnection::new(
         Arc::clone(&settings_service),
         Arc::clone(&settings.secrets) as Arc<dyn SecretStore>,
-        settings.secrets as _,
+        Arc::clone(&settings.secrets) as _,
     )?);
+    let plug = Arc::new(PlugSettings::new(
+        Arc::clone(&settings_service),
+        Arc::clone(&settings.secrets) as Arc<dyn SecretStore>,
+        settings.secrets as _,
+    ));
+    let agent_tokens = Arc::new(AgentTokens::new(settings.database, Arc::clone(&clock)));
     let supervised = supervise(
         settings_service.subscribe(),
         music_assistant.subscribe(),
@@ -109,6 +115,8 @@ pub async fn run(config: Config) -> Result<(), RunError> {
         music_assistant_login: Arc::new(MusicAssistantClient::new()),
         music_assistant_probe: Arc::new(MusicAssistantClient::new()),
         music_assistant_discovery: Arc::new(MdnsServerDiscovery),
+        plug,
+        agent_tokens,
     }));
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", config.http_port)).await?;
     tracing::info!(port = config.http_port, "serving the kiosk and API");

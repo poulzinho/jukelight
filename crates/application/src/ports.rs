@@ -177,6 +177,7 @@ impl std::fmt::Debug for Secret {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SecretName {
     MusicAssistantToken,
+    PlugPassword,
 }
 
 impl SecretName {
@@ -184,6 +185,7 @@ impl SecretName {
     pub fn key(self) -> &'static str {
         match self {
             Self::MusicAssistantToken => "music-assistant/token",
+            Self::PlugPassword => "plug/password",
         }
     }
 
@@ -191,6 +193,7 @@ impl SecretName {
     pub fn label(self) -> &'static str {
         match self {
             Self::MusicAssistantToken => "Music Assistant token",
+            Self::PlugPassword => "plug password",
         }
     }
 }
@@ -289,6 +292,21 @@ pub trait SettingsWithSecret: Send + Sync + 'static {
         name: SecretName,
         secret: Option<&Secret>,
     ) -> Result<(), StorageError>;
+}
+
+/// The display agent's token as stored: its SHA-256 hash, never the token.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredAgentToken {
+    pub hash: String,
+    pub created_at: Timestamp,
+}
+
+/// Where the one agent token's hash is kept.
+pub trait AgentTokenRepository: Send + Sync + 'static {
+    fn agent_token(&self) -> Result<Option<StoredAgentToken>, StorageError>;
+
+    /// Stores `token`, replacing any earlier one.
+    fn replace_agent_token(&self, token: &StoredAgentToken) -> Result<(), StorageError>;
 }
 
 /// The one admin: the username and the password's hash, never the password.

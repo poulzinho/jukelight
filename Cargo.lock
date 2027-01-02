@@ -1056,6 +1056,7 @@ name = "jukelight-adapter-http"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "base64",
  "futures",
  "http-body-util",
  "jukelight-application",
