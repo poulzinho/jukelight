@@ -475,12 +475,13 @@ user (see [Working over SSH](#working-over-ssh)):
 | `RETRY_SECONDS` | `5` | Wait between connection attempts |
 | `SILENCE_SECONDS` | `60` | Reconnect after this long without data or heartbeat |
 | `FAILSAFE_SECONDS` | `600` | Switch the monitor off after this long without Jukelight |
-| `POWER_ON_COMMAND` | none | Run after switching the output on, for example to switch a smart plug on |
+| `JUKELIGHT_AGENT_TOKEN` | none | The token from the admin app's display agent section: the agent then gets the smart plug's settings from Jukelight and switches the plug itself (step 7) |
+| `PLUG_PORT` | `80` | The plug's HTTP port, if it isn't 80 |
+| `POWER_ON_COMMAND` | none | Run after switching the output on, for a plug the admin app can't set up; wins over the plug settings from Jukelight |
 | `POWER_OFF_COMMAND` | none | Run after switching the output off, also by the fail-safe |
 
 The service also reads `/home/kiosk/.config/jukelight/display-agent.env`
-if it exists: private settings, such as the power commands, go there
-(step 7).
+if it exists: private settings, such as the agent token, go there (step 7).
 
 ### 7. Smart plug (optional)
 
@@ -503,10 +504,10 @@ plug's Wi-Fi (`ShellyPlugMG3-…`) and open `http://192.168.33.1`.
 1. Join your Wi-Fi, and give the plug a fixed address (a DHCP reservation
    in your router).
 2. Update the firmware.
-3. Turn authentication on and set a password (the user is `admin`). Use
-   letters and digits only, and make it long instead: in the credentials
-   file below, quotes and backslashes need escaping, and a password with a
-   `'` was refused there although it worked at curl's prompt.
+3. Turn authentication on and set a long password (the user is `admin`).
+   The admin app takes any characters. Only a curl credentials file (see
+   "Other plugs" below) needs quotes and backslashes escaped, so for one of
+   those, use letters and digits only.
 4. Turn off the cloud, Matter, Bluetooth and the plug's own access point.
    Matter off, because any paired controller could otherwise switch the
    monitor behind Jukelight's back.
@@ -520,40 +521,53 @@ plug's Wi-Fi (`ShellyPlugMG3-…`) and open `http://192.168.33.1`.
    curl -s --digest -u admin "http://$PLUG/rpc/Switch.GetConfig?id=0"; echo   # "initial_state":"on"
    ```
 
-**Give the agent the plug.** Two files that only the kiosk user can read:
-the plug's password in a curl credentials file, and the commands in the
-agent's private settings file. The password then appears neither in the
-commands nor in the process list. As your own user:
+**Give Jukelight the plug**, in the admin app under Settings, Smart plug:
+type the plug's address and press **Test**. It should say "A Shelly of
+generation 3 answers" and that its authentication is on. Then type the
+plug's password and press **Save the plug**. Jukelight keeps the password
+encrypted and never shows it again; it never switches the plug itself.
+
+**Give the agent a token.** Under Settings, Display agent, press **Create a
+token**. The page shows a line `JUKELIGHT_AGENT_TOKEN=…` once: copy it into
+the agent's private settings file, which only the kiosk user can read. As
+your own user:
 
 ```sh
 sudo -u kiosk mkdir -p /home/kiosk/.config/jukelight
-sudo -u kiosk install -m 0600 /dev/null /home/kiosk/.config/jukelight/plug.netrc
 sudo -u kiosk install -m 0600 /dev/null /home/kiosk/.config/jukelight/display-agent.env
-sudoedit -u kiosk /home/kiosk/.config/jukelight/plug.netrc
 sudoedit -u kiosk /home/kiosk/.config/jukelight/display-agent.env
 ```
 
-`plug.netrc`, with the plug's address and password:
-
-```
-machine 192.0.2.10 login admin password the-plug-password
-```
-
-`display-agent.env`, with the plug's address. Keep the single quotes around
-each command: systemd removes them, and the URL's `&` must stay inside the
-double quotes.
-
-```sh
-POWER_ON_COMMAND='curl -fsS --max-time 5 --digest --netrc-file /home/kiosk/.config/jukelight/plug.netrc "http://192.0.2.10/rpc/Switch.Set?id=0&on=true"'
-POWER_OFF_COMMAND='curl -fsS --max-time 5 --digest --netrc-file /home/kiosk/.config/jukelight/plug.netrc "http://192.0.2.10/rpc/Switch.Set?id=0&on=false"'
-```
-
-`-f` makes a wrong password a failure, so the agent logs it and retries.
 Then reload the agent (see [Working over SSH](#working-over-ssh) for `k`):
 
 ```sh
 k systemctl --user daemon-reload
 k systemctl --user restart jukelight-display-agent
+```
+
+Before each switch, the agent asks Jukelight for the plug's settings with
+that token (on this machine only), and keeps the last answer in memory, so
+its fail-safe can still switch the plug off while Jukelight is down. The
+token and the password never appear in a command line or a file. Creating a
+new token replaces the old one: update `display-agent.env` too.
+
+**Moving from the power commands.** Earlier versions switched the plug with
+`POWER_ON_COMMAND`, `POWER_OFF_COMMAND` and a curl credentials file,
+`plug.netrc`. They still work, and win over the plug settings from
+Jukelight: the agent logs once that it ignores those. To move, set the plug
+up in the admin app as above, then remove both commands from
+`display-agent.env`, delete `plug.netrc`, and restart the agent.
+
+**Other plugs.** For a plug the admin app can't set up, keep using the
+commands instead of the token. Keep the password out of the commands with a
+curl credentials file that only the kiosk user can read, for example
+`plug.netrc` with `machine 192.0.2.10 login admin password …`, and in
+`display-agent.env` (single quotes around each command; systemd removes
+them):
+
+```sh
+POWER_ON_COMMAND='curl -fsS --max-time 5 --digest --netrc-file /home/kiosk/.config/jukelight/plug.netrc "http://192.0.2.10/rpc/Switch.Set?id=0&on=true"'
+POWER_OFF_COMMAND='curl -fsS --max-time 5 --digest --netrc-file /home/kiosk/.config/jukelight/plug.netrc "http://192.0.2.10/rpc/Switch.Set?id=0&on=false"'
 ```
 
 ## Who logs in where
@@ -659,8 +673,8 @@ readable form.
 | Monitor wakes | `sw 'output * power on'` | Picture back in under 5 seconds |
 | Page stays current | Play music with the output off, then turn it on | The screen shows the current track at once, without reloading |
 | Restart | `sudo reboot` | The monitor shows Jukelight again without any input |
-| Smart plug (step 7) | Play music, stop it and wait out the grace period; `sudo -u kiosk curl -s --digest --netrc-file /home/kiosk/.config/jukelight/plug.netrc "http://$PLUG/rpc/Switch.GetStatus?id=0"` (no password to type) | While playing `"output":true`; off `"apower":0.0`; `"source":"HTTP_in"`, never `matter` |
-| Agent has the commands | `sudo grep -ao 'POWER_[A-Z_]*=[^[:cntrl:]]*' /proc/$(pgrep -u kiosk -f -o jukelight-display-agent)/environ` | Both commands, each with its full URL (no password: it is in `plug.netrc`) |
+| Smart plug (step 7) | Play music, stop it and wait out the grace period; `curl -s --digest -u admin "http://$PLUG/rpc/Switch.GetStatus?id=0"` (it asks for the plug's password) | While playing `"output":true`; off `"apower":0.0`; `"source":"HTTP_in"`, never `matter` |
+| Agent has the plug | `k journalctl --user -u jukelight-display-agent -n 20` | `display on` or `off`, no `refused the agent token`, no `failed; retrying` |
 
 ## Troubleshooting
 
@@ -673,11 +687,17 @@ needs a monitor that switches on by itself when its power returns, as the
 LG does.
 
 **The agent's log shows `power command for on failed` (or `off`).** The
-plug didn't answer or refused the command. The line before it is curl's own
+plug didn't answer or refused the switch. The line before it is curl's own
 message: a timeout means a wrong address or the plug is offline; HTTP 401
-means a wrong password in `plug.netrc`, or a `machine` there that doesn't
-match the address in the commands. The agent retries with growing waits (up
-to 5 minutes) and logs `succeeded after retrying` once it works.
+means a wrong password in the admin app (or, with the commands, in
+`plug.netrc`). The agent retries with growing waits (up to 5 minutes) and
+logs `succeeded after retrying` once it works.
+
+**The agent's log shows `Jukelight refused the agent token`.** The token in
+`display-agent.env` isn't the current one, usually because a new one was
+created. The agent keeps switching with the last plug settings it got.
+Create a token in the admin app, put it in `display-agent.env`, and restart
+the agent.
 
 **Copying logos into `brand-assets/` fails with "Permission denied".**
 Docker created the folder (owned by root) because it was missing at the
@@ -690,12 +710,11 @@ several refused passwords. The agent's retries slow down to one every 5
 minutes, so the lock can expire, but to fix the password quickly, stop the
 agent (`k systemctl --user stop jukelight-display-agent`), then pull the
 plug out of the wall for 10 seconds (the monitor comes back on by itself)
-or wait 10 minutes. Fix the password in `plug.netrc` (letters and digits
-only), test once, exactly as the agent does, and start the agent again when
-it prints `200`:
+or wait 10 minutes. Test the password once (curl asks for it), fix it in the
+admin app, and start the agent again when the test prints `200`:
 
 ```sh
-sudo -u kiosk curl -s -o /dev/null -w '%{http_code}\n' --digest --netrc-file /home/kiosk/.config/jukelight/plug.netrc "http://$PLUG/rpc/Switch.GetStatus?id=0"
+curl -s -o /dev/null -w '%{http_code}\n' --digest -u admin "http://$PLUG/rpc/Switch.GetStatus?id=0"
 ```
 
 **The agent's log shows `swaymsg failed to switch the display`.** The agent
