@@ -17,12 +17,13 @@ use futures::future::BoxFuture;
 use http_body_util::BodyExt;
 use jukelight_adapter_http::{AdminApi, admin_router};
 use jukelight_application::testing::{
-    FakeMusicAssistant, FixedClock, InMemoryAdmin, InMemorySecrets, InMemorySettings,
-    InMemorySettingsWithSecret,
+    FakeMusicAssistant, FixedClock, InMemoryAdmin, InMemoryAgentToken, InMemorySecrets,
+    InMemorySettings, InMemorySettingsWithSecret,
 };
 use jukelight_application::{
-    AdminService, FoundPlayer, FoundServer, MusicAssistantConnection, MusicAssistantDiscovery,
-    PlayerDiscovery, PlayerProbe, ProbeError, ProbedPlayer, SecretStore, SettingsService,
+    AdminService, AgentTokens, FoundPlayer, FoundServer, MusicAssistantConnection,
+    MusicAssistantDiscovery, PlayerDiscovery, PlayerProbe, PlugSettings, ProbeError, ProbedPlayer,
+    SecretStore, SettingsService,
 };
 use jukelight_domain::{MusicAssistantAddress, PlayerAddress, Settings};
 use serde_json::{Value, json};
@@ -99,6 +100,8 @@ struct Fixture {
     settings: Arc<SettingsService>,
     secrets: Arc<InMemorySecrets>,
     music_assistant: Arc<FakeMusicAssistant>,
+    plug: Arc<PlugSettings>,
+    agent_tokens: Arc<AgentTokens>,
 }
 
 fn fixture() -> Fixture {
@@ -114,13 +117,25 @@ fn fixture() -> Fixture {
             Arc::clone(&settings),
             Arc::clone(&secrets) as Arc<dyn SecretStore>,
             Arc::new(InMemorySettingsWithSecret::new(
-                repository,
+                Arc::clone(&repository),
                 Arc::clone(&secrets),
             )),
         )
         .unwrap(),
     );
     let music_assistant = Arc::new(FakeMusicAssistant::default());
+    let plug = Arc::new(PlugSettings::new(
+        Arc::clone(&settings),
+        Arc::clone(&secrets) as Arc<dyn SecretStore>,
+        Arc::new(InMemorySettingsWithSecret::new(
+            Arc::clone(&repository),
+            Arc::clone(&secrets),
+        )),
+    ));
+    let agent_tokens = Arc::new(AgentTokens::new(
+        Arc::new(InMemoryAgentToken::default()),
+        Arc::new(FixedClock::at(1_000_000_000_000)),
+    ));
     let admin = Arc::new(AdminService::new(
         Arc::new(InMemoryAdmin::default()),
         settings.subscribe(),
@@ -141,12 +156,16 @@ fn fixture() -> Fixture {
         music_assistant_login: Arc::clone(&music_assistant) as _,
         music_assistant_probe: Arc::clone(&music_assistant) as _,
         music_assistant_discovery: Arc::new(OneServer),
+        plug: Arc::clone(&plug),
+        agent_tokens: Arc::clone(&agent_tokens),
     });
     Fixture {
         api,
         settings,
         secrets,
         music_assistant,
+        plug,
+        agent_tokens,
     }
 }
 
@@ -1113,5 +1132,120 @@ mod music_assistant {
         .await;
         assert_eq!(accepted.status, StatusCode::OK, "{}", accepted.body);
         assert_eq!(fixture.settings.current().music_assistant(), None);
+    }
+}
+
+mod agent_plug {
+    //! Spec: plug, "Plug settings for the display agent".
+
+    use super::*;
+    use base64::Engine as _;
+    use jukelight_application::Secret;
+    use jukelight_domain::PlugKind;
+
+    const PATH: &str = "/api/v1/agent/plug";
+
+    fn with_token(token: Option<&str>) -> Request<Body> {
+        let mut request = Request::get(PATH);
+        if let Some(token) = token {
+            request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
+        }
+        request.body(Body::empty()).unwrap()
+    }
+
+    fn store_plug(fixture: &Fixture) {
+        fixture
+            .plug
+            .store(
+                PlugKind::ShellyGen2,
+                "192.168.1.60",
+                Some(Secret::new("example-plug-password")),
+            )
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn the_agent_asks() {
+        let fixture = fixture();
+        store_plug(&fixture);
+        let (token, _) = fixture.agent_tokens.create().unwrap();
+
+        let response = send(&fixture.api, KIOSK, with_token(Some(token.expose()))).await;
+
+        assert_eq!(response.status, StatusCode::OK);
+        assert_eq!(response.cache.as_deref(), Some("no-store"));
+        let encoded = base64::engine::general_purpose::STANDARD.encode("example-plug-password");
+        assert_eq!(
+            response.body,
+            Value::String(format!(
+                "kind shelly\naddress 192.168.1.60\npassword-base64 {encoded}\n"
+            ))
+        );
+    }
+
+    #[tokio::test]
+    async fn without_a_password_there_is_no_password_line() {
+        let fixture = fixture();
+        fixture
+            .plug
+            .store(PlugKind::ShellyGen2, "192.168.1.60", None)
+            .unwrap();
+        let (token, _) = fixture.agent_tokens.create().unwrap();
+        let response = send(&fixture.api, KIOSK, with_token(Some(token.expose()))).await;
+        assert_eq!(
+            response.body,
+            Value::String("kind shelly\naddress 192.168.1.60\n".into())
+        );
+    }
+
+    #[tokio::test]
+    async fn no_plug() {
+        let fixture = fixture();
+        let (token, _) = fixture.agent_tokens.create().unwrap();
+        let response = send(&fixture.api, KIOSK, with_token(Some(token.expose()))).await;
+        assert_eq!(response.status, StatusCode::OK);
+        assert_eq!(response.body, Value::String("none\n".into()));
+    }
+
+    #[tokio::test]
+    async fn a_wrong_or_missing_token() {
+        let fixture = fixture();
+        store_plug(&fixture);
+        let (old, _) = fixture.agent_tokens.create().unwrap();
+        let (_current, _) = fixture.agent_tokens.create().unwrap();
+        for token in [None, Some(old.expose()), Some("example-token")] {
+            let response = send(&fixture.api, KIOSK, with_token(token)).await;
+            assert_eq!(response.status, StatusCode::UNAUTHORIZED, "{token:?}");
+            assert!(!response.body.to_string().contains("192.168.1.60"));
+        }
+    }
+
+    #[tokio::test]
+    async fn another_machine_or_a_proxy() {
+        let fixture = fixture();
+        store_plug(&fixture);
+        let (token, _) = fixture.agent_tokens.create().unwrap();
+
+        let from_phone = send(&fixture.api, PHONE, with_token(Some(token.expose()))).await;
+        assert_eq!(from_phone.status, StatusCode::FORBIDDEN);
+
+        let mut proxied = with_token(Some(token.expose()));
+        proxied
+            .headers_mut()
+            .insert("x-forwarded-for", "192.168.1.20".parse().unwrap());
+        let through_proxy = send(&fixture.api, KIOSK, proxied).await;
+        assert_eq!(through_proxy.status, StatusCode::FORBIDDEN);
+
+        let mut other_name = with_token(Some(token.expose()));
+        other_name
+            .headers_mut()
+            .insert(header::HOST, "jukelight.local:8080".parse().unwrap());
+        let by_name = send(&fixture.api, KIOSK, other_name).await;
+        assert_eq!(by_name.status, StatusCode::FORBIDDEN);
+
+        for response in [from_phone, through_proxy, by_name] {
+            assert!(!response.body.to_string().contains("192.168.1.60"));
+            assert!(!response.body.to_string().contains("cGFzc3dvcmQ"));
+        }
     }
 }

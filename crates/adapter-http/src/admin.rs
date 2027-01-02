@@ -15,10 +15,10 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{get, post};
 use jukelight_application::{
-    AdminError, AdminService, ChangeError, ConnectError, ConnectionStatus, Credentials,
-    FoundPlayer, LoginError, MusicAssistantConnection, MusicAssistantDiscovery,
-    MusicAssistantLogin, MusicAssistantProbe, NewAdmin, PlayerDiscovery, PlayerProbe, ProbeError,
-    Secret, Session, SettingsService, SetupState, StorageError, TestError, TokenState,
+    AdminError, AdminService, AgentTokens, ChangeError, ConnectError, ConnectionStatus,
+    Credentials, FoundPlayer, LoginError, MusicAssistantConnection, MusicAssistantDiscovery,
+    MusicAssistantLogin, MusicAssistantProbe, NewAdmin, PlayerDiscovery, PlayerProbe, PlugSettings,
+    ProbeError, Secret, Session, SettingsService, SetupState, StorageError, TestError, TokenState,
 };
 use jukelight_domain::{
     DEFAULT_PLAYER_PORT, MusicAssistantAddress, PlayerAddress, RefusedField, SettingField,
@@ -51,6 +51,10 @@ pub struct AdminApi {
     pub music_assistant_login: Arc<dyn MusicAssistantLogin>,
     pub music_assistant_probe: Arc<dyn MusicAssistantProbe>,
     pub music_assistant_discovery: Arc<dyn MusicAssistantDiscovery>,
+    /// The smart plug's settings.
+    pub plug: Arc<PlugSettings>,
+    /// The display agent's token.
+    pub agent_tokens: Arc<AgentTokens>,
 }
 
 type Api = Arc<AdminApi>;
@@ -81,6 +85,7 @@ pub fn admin_router(api: AdminApi) -> Router {
             "/api/v1/admin/music-assistant/servers",
             get(find_music_assistant_servers),
         )
+        .route("/api/v1/agent/plug", get(agent_plug))
         .route("/admin", get(admin_page))
         .route("/admin/", get(admin_page))
         .route("/admin/{*path}", get(admin_file))
@@ -169,6 +174,59 @@ fn from_this_machine(peer: SocketAddr, headers: &HeaderMap) -> bool {
             .get(header::HOST)
             .and_then(|host| host.to_str().ok())
             .is_some_and(is_loopback_name)
+}
+
+/// The display agent's plug settings (spec: plug, "Plug settings for the
+/// display agent"): only from this machine, only with the agent token, as
+/// plain text a shell script reads. The one answer that holds a secret.
+async fn agent_plug(
+    State(api): State<Api>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> Response {
+    let text = |status: StatusCode, body: String| {
+        no_store((
+            status,
+            [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
+            body,
+        ))
+    };
+    if !from_this_machine(peer, &headers) {
+        return text(StatusCode::FORBIDDEN, "only from this machine\n".into());
+    }
+    let token = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bearer "))
+        .map(str::to_owned);
+    let Some(token) = token else {
+        return text(StatusCode::UNAUTHORIZED, "send the agent token\n".into());
+    };
+    let tokens = Arc::clone(&api.agent_tokens);
+    match blocking(move || tokens.check(&token)).await {
+        Ok(true) => {}
+        Ok(false) => return text(StatusCode::UNAUTHORIZED, "send the agent token\n".into()),
+        Err(error) => return storage_failed(&error),
+    }
+    let plug = Arc::clone(&api.plug);
+    match blocking(move || plug.for_agent()).await {
+        Ok(None) => text(StatusCode::OK, "none\n".into()),
+        Ok(Some(agent)) => {
+            use base64::Engine as _;
+            let mut body = format!(
+                "kind {}\naddress {}\n",
+                agent.plug.kind.as_str(),
+                agent.plug.address.host()
+            );
+            if let Some(password) = &agent.password {
+                body.push_str("password-base64 ");
+                body.push_str(&base64::engine::general_purpose::STANDARD.encode(password.expose()));
+                body.push('\n');
+            }
+            text(StatusCode::OK, body)
+        }
+        Err(error) => storage_failed(&error),
+    }
 }
 
 /// `localhost`, `127.0.0.1` or `[::1]`, with or without a port.
