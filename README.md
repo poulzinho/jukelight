@@ -162,8 +162,8 @@ follows that decision and switches the monitor, through its power saving or
 a smart plug. Without the agent, the screen simply stays on.
 [docs/reference-setup.md](docs/reference-setup.md) shows how to install it.
 
-A Shelly plug (generation 2 or later) is set up in the admin app, under
-Settings, Smart plug, with its address and password; Jukelight keeps the
+Set up a Shelly plug (generation 2 or later) in the admin app, under
+Settings, Smart plug, with its address and password. Jukelight keeps the
 password encrypted. The agent, given a token from the admin app's display
 agent section, gets those settings and switches the plug itself, so it can
 still switch it off when Jukelight is down. Jukelight never switches the

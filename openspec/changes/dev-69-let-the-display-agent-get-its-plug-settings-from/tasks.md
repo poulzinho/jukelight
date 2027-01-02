@@ -41,4 +41,10 @@
   - Put the commands back: they win, and the log says so once. Then remove them again.
   - Check the process list and journal for the password and the token.
   - Record the results on DEV-69.
+- [x] 3.6 CodeRabbit on #75 (fix before merging): a newer switch killed only the retry loop's helper shell, not the `curl` or command it started, so a late "on" could land after a newer "off", also with the power commands. Stop the whole tree of the older switch and wait for it before starting the next. Test: a slow power-on command stopped by a newer off never finishes.
+- [x] 3.7 CodeRabbit on #75: a plug password with a line break split curl's config line, and curl printed the rest in its error, into the journal. Write line breaks as `\n` escapes in the config line. Test: a password with a line break switches the plug and never reaches the log.
+- [x] 3.8 CodeRabbit on #75: an answer with status 200 whose body broke off replaced the kept settings. Keep them unless curl succeeded. Test: a cut-off answer keeps the last settings.
+- [x] 3.9 CodeRabbit on #75: other failures to get the plug settings (403 from another address, a storage error) were silent. Log each kind once with its status, saying for 403 to use `localhost` in `JUKELIGHT_URL`, and keep the settings. Test: a 403 is logged once.
+- [x] 3.10 CodeRabbit on #75: with only one power command set, the other direction fell back to the plug. When either command is set, use commands for both directions, and do nothing for a direction without one. Test: only a power-on command, and the plug is never switched.
+- [x] 3.11 CodeRabbit on #75: the guide didn't say how a corrected plug password takes effect, and the README used a passive sentence. Say to restart the agent after correcting the password, and reword the README.
 - [ ] 3.5 Verify the layer (as 1.6). Open the pull request and check that CI passes.

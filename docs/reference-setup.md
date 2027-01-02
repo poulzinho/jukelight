@@ -691,7 +691,16 @@ plug didn't answer or refused the switch. The line before it is curl's own
 message: a timeout means a wrong address or the plug is offline; HTTP 401
 means a wrong password in the admin app (or, with the commands, in
 `plug.netrc`). The agent retries with growing waits (up to 5 minutes) and
-logs `succeeded after retrying` once it works.
+logs `succeeded after retrying` once it works. After correcting the
+password in the admin app, restart the agent
+(`k systemctl --user restart jukelight-display-agent`): a retry that is
+already running keeps the password it started with.
+
+**The agent's log shows `couldn't get the plug settings from Jukelight`.**
+The reason follows in brackets. `HTTP 403` means `JUKELIGHT_URL` doesn't
+reach Jukelight as `localhost` or `127.0.0.1`: the plug settings are only
+given to this machine. The agent keeps switching with the last plug
+settings it got.
 
 **The agent's log shows `Jukelight refused the agent token`.** The token in
 `display-agent.env` isn't the current one, usually because a new one was
@@ -711,7 +720,8 @@ minutes, so the lock can expire, but to fix the password quickly, stop the
 agent (`k systemctl --user stop jukelight-display-agent`), then pull the
 plug out of the wall for 10 seconds (the monitor comes back on by itself)
 or wait 10 minutes. Test the password once (curl asks for it), fix it in the
-admin app, and start the agent again when the test prints `200`:
+admin app, and start the agent again when the test prints `200` (starting
+it again makes it use the corrected password):
 
 ```sh
 curl -s -o /dev/null -w '%{http_code}\n' --digest -u admin "http://$PLUG/rpc/Switch.GetStatus?id=0"

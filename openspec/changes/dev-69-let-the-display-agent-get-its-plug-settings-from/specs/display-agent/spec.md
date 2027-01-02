@@ -6,7 +6,10 @@ plug settings before each switch of the power, with that token, waiting at
 most 3 seconds, and use the answer. It SHALL keep the last answer in
 memory only, and use it when Jukelight doesn't answer. An answer without a
 plug SHALL clear the settings it kept. If Jukelight refuses the token, the
-agent SHALL log this once and keep its last plug settings. Without the token, the agent SHALL
+agent SHALL log this once and keep its last plug settings. Any other
+failure (no answer, an answer that breaks off, another status) SHALL keep
+the last plug settings too, and the agent SHALL log it once, with its
+reason, until a complete answer arrives. Without the token, the agent SHALL
 not ask, and has no plug settings.
 
 #### Scenario: Plug settings before a switch
