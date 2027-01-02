@@ -477,9 +477,16 @@ impl Agent {
         while let Some(folder) = folders.pop() {
             for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
                 let path = entry.path();
-                if path.is_dir() {
+                let Ok(kind) = entry.file_type() else {
+                    continue;
+                };
+                if kind.is_dir() {
                     folders.push(path);
-                } else if let Ok(text) = std::fs::read(&path) {
+                } else if kind.is_file()
+                    && let Ok(text) = std::fs::read(&path)
+                {
+                    // Regular files only: reading the agent's stream pipe
+                    // would block until the agent writes to it again.
                     all.push_str(&String::from_utf8_lossy(&text));
                 }
             }
@@ -1251,7 +1258,11 @@ mod switch_a_shelly_plug {
         agent.wait_for(&[ON], PATIENCE).await;
         let deadline = Instant::now() + PATIENCE;
         while !agent.everything_visible().contains("Switch.Set") {
-            assert!(Instant::now() < deadline, "no switch was tried");
+            assert!(
+                Instant::now() < deadline,
+                "no switch was tried: {}",
+                agent.everything_visible()
+            );
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         assert!(

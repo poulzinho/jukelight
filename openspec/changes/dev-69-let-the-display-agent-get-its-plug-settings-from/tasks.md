@@ -47,4 +47,5 @@
 - [x] 3.9 CodeRabbit on #75: other failures to get the plug settings (403 from another address, a storage error) were silent. Log each kind once with its status, saying for 403 to use `localhost` in `JUKELIGHT_URL`, and keep the settings. Test: a 403 is logged once.
 - [x] 3.10 CodeRabbit on #75: with only one power command set, the other direction fell back to the plug. When either command is set, use commands for both directions, and do nothing for a direction without one. Test: only a power-on command, and the plug is never switched.
 - [x] 3.11 CodeRabbit on #75: the guide didn't say how a corrected plug password takes effect, and the README used a passive sentence. Say to restart the agent after correcting the password, and reword the README.
+- [x] 3.12 Found in CI on #75: the IPv6 agent test sometimes found no switch. The test's check for secrets read every file in the agent's temporary folder, including the agent's stream pipe, and reading the pipe blocked until the agent wrote to it again. Read regular files only, and show what was seen when no switch is found.
 - [ ] 3.5 Verify the layer (as 1.6). Open the pull request and check that CI passes.
