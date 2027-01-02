@@ -29,8 +29,8 @@ not ask, and has no plug settings.
 With plug settings for a Shelly plug, and no power commands configured,
 the agent SHALL switch the plug with every switch, after switching the
 outputs, as it would run a power command: it SHALL send
-`GET http://<address>/rpc/Switch.Set?id=0&on=true` (or `on=false`; an IPv6
-address in brackets) with
+`GET http://<address>:<port>/rpc/Switch.Set?id=0&on=true` (or `on=false`;
+an IPv6 address in brackets; the port from `PLUG_PORT`, default 80) with
 digest authentication as `admin` and the plug password, waiting at most 5
 seconds. Only an answer with status 200 SHALL count as done; anything else
 fails, and is retried and logged as "Retry a failing power command" says.
