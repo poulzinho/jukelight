@@ -1,16 +1,18 @@
 use std::collections::BTreeMap;
 
 use jukelight_application::{SettingsRepository, StorageError};
-use jukelight_domain::{Settings, SettingsChange};
+use jukelight_domain::{PlugKind, Settings, SettingsChange};
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 use crate::{Database, storage};
 
 /// The version of the stored document's shape. Version 2 added
-/// `musicAssistant`; a version 1 document still loads, without it.
-const DOCUMENT_VERSION: u32 = 2;
+/// `musicAssistant`, version 3 `plug`; older documents still load, without
+/// them.
+const DOCUMENT_VERSION: u32 = 3;
 const BEFORE_MUSIC_ASSISTANT: u32 = 1;
+const BEFORE_PLUG: u32 = 2;
 
 /// The stored shape of the settings. Loading checks it through the domain,
 /// so a damaged document is an error, never invalid settings.
@@ -25,6 +27,16 @@ struct Document {
     /// Missing in version 1.
     #[serde(default)]
     music_assistant: Option<String>,
+    /// Missing before version 3.
+    #[serde(default)]
+    plug: Option<StoredPlug>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StoredPlug {
+    kind: String,
+    host: String,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -48,7 +60,7 @@ impl SettingsRepository for Database {
         let Some((version, document)) = row else {
             return Ok(None);
         };
-        if version != DOCUMENT_VERSION && version != BEFORE_MUSIC_ASSISTANT {
+        if ![DOCUMENT_VERSION, BEFORE_PLUG, BEFORE_MUSIC_ASSISTANT].contains(&version) {
             return Err(StorageError(format!(
                 "the stored settings have version {version}; this Jukelight reads version {DOCUMENT_VERSION}"
             )));
@@ -63,6 +75,20 @@ impl SettingsRepository for Database {
                 speaker_names: Some(document.speaker_names),
                 output_speaker: Some(document.output_speaker),
                 music_assistant: Some(document.music_assistant),
+                plug: Some(
+                    document
+                        .plug
+                        .map(|plug| {
+                            PlugKind::from_name(&plug.kind)
+                                .map(|kind| (kind, plug.host))
+                                .ok_or_else(|| {
+                                    StorageError(
+                                        "the stored settings are damaged: unknown plug kind".into(),
+                                    )
+                                })
+                        })
+                        .transpose()?,
+                ),
             })
             .map(Some)
             // The reasons name no value, so the error may be logged.
@@ -102,6 +128,10 @@ pub(crate) fn write_settings(
         music_assistant: settings
             .music_assistant()
             .map(|address| address.as_str().to_owned()),
+        plug: settings.plug().map(|plug| StoredPlug {
+            kind: plug.kind.as_str().to_owned(),
+            host: plug.address.host().to_owned(),
+        }),
     };
     let json = serde_json::to_string(&document).map_err(storage)?;
     connection

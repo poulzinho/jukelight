@@ -14,7 +14,7 @@ use futures::StreamExt;
 use futures::stream::BoxStream;
 use std::collections::BTreeMap;
 
-use jukelight_domain::{Content, DeviceSnapshot, Settings, SettingsChange, Timestamp};
+use jukelight_domain::{Content, DeviceSnapshot, PlugKind, Settings, SettingsChange, Timestamp};
 
 use crate::{
     AdminAccount, AdminRepository, AdminSession, DeviceMonitor, NewSession, Secret, SecretName,
@@ -203,6 +203,7 @@ pub fn settings_repository_contract(repository: &dyn SettingsRepository) {
             ])),
             output_speaker: Some(Some("Example Speaker".into())),
             music_assistant: Some(Some("http://192.168.1.50:8095".into())),
+            plug: Some(Some((PlugKind::ShellyGen2, "192.168.1.60".into()))),
         })
         .expect("valid example settings");
     repository.save(&full).expect("save the settings");
