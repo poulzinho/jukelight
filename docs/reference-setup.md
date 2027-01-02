@@ -250,10 +250,15 @@ docker run --rm -v jukelight_jukelight-data:/data:ro -v ~/jukelight-backup:/back
   alpine tar czf /backup/jukelight-data.tgz -C /data .
 ```
 
-To restore it, stop Jukelight, empty the volume and unpack the file into it
-the same way (`tar xzf /backup/jukelight-data.tgz -C /data`, with the
-volume mounted without `:ro`). The backup holds `secret.key`, if Jukelight
-created one: keep it as safe as `.env`.
+To restore it, with Jukelight stopped:
+
+```sh
+docker run --rm -v jukelight_jukelight-data:/data -v ~/jukelight-backup:/backup \
+  alpine sh -c 'find /data -mindepth 1 -delete && tar xzf /backup/jukelight-data.tgz -C /data'
+```
+
+The backup holds `secret.key`, if Jukelight created one: keep it as safe as
+`.env`.
 
 **Upgrading from a version without the admin app.** Pull, then
 `docker compose up --build -d` as usual: the new compose file adds the data
