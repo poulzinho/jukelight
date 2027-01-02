@@ -209,7 +209,12 @@ impl Inner {
             return Ok((decode_data_url(data)?, None));
         }
         // reqwest follows redirects, e.g. from a player to an image CDN.
-        let response = self.client.get(source).send().await.map_err(source_error)?;
+        let response = self
+            .client
+            .get(source)
+            .send()
+            .await
+            .map_err(request_error)?;
         let location = response.url().to_string();
         if !response.status().is_success() {
             return Err(ArtworkError::Source(format!(
@@ -223,7 +228,7 @@ impl Inner {
             .and_then(|value| value.to_str().ok())
             .unwrap_or("application/octet-stream")
             .to_owned();
-        let bytes = response.bytes().await.map_err(source_error)?.to_vec();
+        let bytes = response.bytes().await.map_err(request_error)?.to_vec();
         Ok((
             Image {
                 content_type,
@@ -287,6 +292,12 @@ fn size_key(size: ArtworkSize) -> &'static str {
         ArtworkSize::Large => "large",
         ArtworkSize::Backdrop => "backdrop",
     }
+}
+
+/// A failed request, without its URL: the source's address (a player's,
+/// for example) stays out of errors and the logs they reach.
+fn request_error(error: reqwest::Error) -> ArtworkError {
+    source_error(error.without_url())
 }
 
 fn source_error(error: impl std::fmt::Display) -> ArtworkError {
