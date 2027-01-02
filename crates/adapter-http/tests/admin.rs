@@ -1243,9 +1243,15 @@ mod agent_plug {
         let by_name = send(&fixture.api, KIOSK, other_name).await;
         assert_eq!(by_name.status, StatusCode::FORBIDDEN);
 
+        let encoded = base64::engine::general_purpose::STANDARD.encode("example-plug-password");
         for response in [from_phone, through_proxy, by_name] {
-            assert!(!response.body.to_string().contains("192.168.1.60"));
-            assert!(!response.body.to_string().contains("cGFzc3dvcmQ"));
+            let body = response.body.to_string();
+            assert!(!body.contains("192.168.1.60"), "{body}");
+            assert!(!body.contains(&encoded), "the encoded password: {body}");
+            assert!(
+                !body.contains("example-plug-password"),
+                "the password: {body}"
+            );
         }
     }
 }
