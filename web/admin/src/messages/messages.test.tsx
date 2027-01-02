@@ -86,6 +86,7 @@ describe('no text in components', () => {
     render(<App />)
     await user().click(await screen.findByRole('button', { name: /Example Player/ }))
     await user().click(await screen.findByRole('button', { name: '⟦Use this player⟧' }))
+    await user().click(await screen.findByRole('button', { name: '⟦Skip⟧' }))
     await screen.findByRole('heading', { name: '⟦Jukelight is set up⟧' })
     expect(unmarkedTexts()).toEqual([])
   })
@@ -130,6 +131,47 @@ describe('no text in components', () => {
     await screen.findByText('⟦expected whole minutes from 0 to 1440⟧')
     await user().click(screen.getByRole('button', { name: '⟦Change the player⟧' }))
     await screen.findByRole('button', { name: /Example Kitchen Player/ })
+    expect(unmarkedTexts()).toEqual([])
+  })
+
+  it('the Music Assistant step, with a server found', async () => {
+    fakeBackend({ admin: true, loggedIn: true })
+    render(<App />)
+    await user().click(await screen.findByRole('button', { name: /Example Player/ }))
+    await user().click(await screen.findByRole('button', { name: '⟦Use this player⟧' }))
+    await screen.findByRole('button', { name: /192\.168\.1\.50/ })
+    expect(unmarkedTexts()).toEqual([])
+  })
+
+  it('the Music Assistant section: connected, then a refused login', async () => {
+    const backend = fakeBackend({
+      admin: true,
+      loggedIn: true,
+      musicAssistant: { address: 'http://192.168.1.50:8095', token: 'set' },
+    })
+    backend.settings.player = { host: '192.168.1.40', port: 11000 }
+    render(<App />)
+    await screen.findByText('⟦Token set⟧')
+    expect(unmarkedTexts()).toEqual([])
+
+    await user().click(screen.getByRole('button', { name: '⟦Connect again⟧' }))
+    await user().type(screen.getByLabelText('⟦Music Assistant address⟧'), 'http://192.168.1.50:8095')
+    await user().type(screen.getByLabelText('⟦Music Assistant username⟧'), 'jukelight')
+    await user().type(screen.getByLabelText('⟦Music Assistant password⟧'), 'wrong-password')
+    await user().click(screen.getByRole('button', { name: '⟦Connect⟧' }))
+    await screen.findByText(/Music Assistant refused the username or password/)
+    expect(unmarkedTexts()).toEqual([])
+  })
+
+  it('the Music Assistant section: an unreadable token', async () => {
+    const backend = fakeBackend({
+      admin: true,
+      loggedIn: true,
+      musicAssistant: { address: 'http://192.168.1.50:8095', token: 'unreadable' },
+    })
+    backend.settings.player = { host: '192.168.1.40', port: 11000 }
+    render(<App />)
+    await screen.findByText(/The token can't be read/)
     expect(unmarkedTexts()).toEqual([])
   })
 })

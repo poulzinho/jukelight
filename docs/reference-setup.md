@@ -186,11 +186,34 @@ you use another port, set `HTTP_PORT` in `.env`; the address in
 
 **The data volume.** The settings live in the `jukelight-data` volume
 (`/data` in the container), in `jukelight.db`: the player's address, the
-timings, your speakers' names, the admin's username and password hash, and
-the hashes of the admin's sessions. It holds no password in plain text and
-no Music Assistant token (those stay in `.env` for now). It does hold your
-player's address and your names, so don't attach it to a bug report.
-`docker compose down -v` deletes the volume, and with it the setup.
+timings, your speakers' names, Music Assistant's address, the admin's
+username and password hash, the hashes of the admin's sessions, and the
+Music Assistant token, encrypted. It holds no password or token in plain
+text. Next to it, `secret.key` holds the key that encrypts the token,
+unless `JUKELIGHT_SECRET_KEY` is set in `.env`; keep that variable's value
+as safe as a password. `docker compose down -v` deletes the volume, and
+with it the setup.
+
+**Bug reports.** Logs may be shared: Jukelight keeps addresses, names,
+passwords and tokens out of them. Never attach `jukelight.db` (it holds
+the admin's password hash, your player's address and your speakers' names)
+or `secret.key`, and never paste `.env`.
+
+**Music Assistant.** Create a Music Assistant user for Jukelight with the
+role **user**, not admin, in Music Assistant's settings. Then
+connect it in the admin app, under Settings, Music Assistant: choose the
+server found on the network, or type its address, and log in as that user.
+Jukelight creates its own token named "Jukelight" and never stores the
+password. Connecting again creates a new token; remove the old "Jukelight"
+tokens in Music Assistant, under that user's profile.
+
+**The secret key.** Jukelight encrypts the Music Assistant token with a key
+kept outside the database: `JUKELIGHT_SECRET_KEY` in `.env` (32 bytes in
+base64, from `openssl rand -base64 32`), or else `secret.key` in the data
+volume, created on the first start and readable only by its owner. To keep
+the key apart from the database, set the variable. If the key changes or
+is lost, the token can't be read: Jukelight keeps running without Music
+Assistant, and the admin app asks you to connect again.
 
 **Forgot the admin's password?**
 
@@ -216,6 +239,27 @@ it notices the new kiosk build and reloads once. An update without kiosk
 changes doesn't reload it. If the kiosk ever keeps showing the old version,
 see [Troubleshooting](#troubleshooting).
 
+**Before an upgrade, back up the data volume.** A newer Jukelight may store
+its settings in a form an older one can't read, so going back needs the
+volume as it was:
+
+```sh
+docker compose stop jukelight
+mkdir -p ~/jukelight-backup
+docker run --rm -v jukelight_jukelight-data:/data:ro -v ~/jukelight-backup:/backup \
+  alpine tar czf /backup/jukelight-data.tgz -C /data .
+```
+
+To restore it, with Jukelight stopped:
+
+```sh
+docker run --rm -v jukelight_jukelight-data:/data -v ~/jukelight-backup:/backup \
+  alpine sh -c 'find /data -mindepth 1 -delete && tar xzf /backup/jukelight-data.tgz -C /data'
+```
+
+The backup holds `secret.key`, if Jukelight created one: keep it as safe as
+`.env`.
+
 **Upgrading from a version without the admin app.** Pull, then
 `docker compose up --build -d` as usual: the new compose file adds the data
 volume and host networking. On the first start, Jukelight imports
@@ -224,11 +268,19 @@ volume and host networking. On the first start, Jukelight imports
 keeps working. Its idle screen then shows "Finish setup at" with the admin
 app's address and the code: create the admin there. From then on,
 Jukelight ignores those variables and logs each one still set; change them
-in the admin app. `MA_URL` and `MA_TOKEN` stay in `.env`.
+in the admin app. `MA_URL` and `MA_TOKEN` are imported the same way, the
+token encrypted; an install that already has the admin app imports just
+those two, once. Keep both in `.env` until you're happy with the new
+version: an older version reads Music Assistant from them. Then remove
+them; the admin app shows Music Assistant with "Token set" without them.
 
-To go back, check out the previous version and `docker compose up --build
--d`: it ignores the data volume and reads `.env` again. So keep `.env`
-until you're happy with the new version.
+To go back to a version without the admin app, check out that version and
+`docker compose up --build -d`: it ignores the data volume and reads `.env`
+again. So keep `.env` until you're happy with the new version. A version
+that has the admin app but no stored Music Assistant connection refuses
+the newer settings in the volume: restore the backup from before the
+upgrade (see above), or delete the volume (`docker compose down -v`) and
+set Jukelight up again.
 
 For a private copy of the repository, give the host a read-only deploy key
 (an SSH key added under the repository's Settings, Deploy keys, without

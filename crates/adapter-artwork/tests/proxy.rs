@@ -376,3 +376,29 @@ async fn backdrop_of_something_that_is_not_an_image() {
         Err(ArtworkError::Source(_))
     ));
 }
+
+/// Found in review (#72): a failed request's error, which the HTTP layer
+/// logs at debug level, holds no address of the source.
+#[tokio::test]
+async fn a_failed_request_names_no_address() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    drop(listener);
+    let proxy = ArtworkProxy::new();
+    let id = proxy.issue(&ArtworkRef::new(format!(
+        "http://127.0.0.1:{port}/Artwork?songid=1"
+    )));
+
+    let Err(ArtworkError::Source(error)) = proxy.fetch(&id, ArtworkSize::Original).await else {
+        panic!("an unreachable source fails");
+    };
+
+    assert!(
+        !error.contains("127.0.0.1"),
+        "the address is in the error: {error}"
+    );
+    assert!(
+        !error.contains(&port.to_string()),
+        "the port is in the error: {error}"
+    );
+}

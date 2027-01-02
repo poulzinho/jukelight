@@ -77,12 +77,15 @@ without a restart:
 | Audio input limit | 90 minutes | How long an audio input (for example a CD player) keeps the screen on after its signal started (0 to 1440); the player cannot tell when the signal stops |
 | Speaker names | | Your names for speakers, by the name Music Assistant shows |
 | Speaker on the player's output | | The speaker plugged into the player's own output, shown under the player |
+| Music Assistant | | Its address, and a token Jukelight creates by logging in once (see below) |
 
 **Upgrading from an older version:** on the first start, Jukelight imports
 `BLUOS_HOST`, `BLUOS_PORT`, `DISPLAY_GRACE_MINUTES`, `INPUT_DISPLAY_MINUTES`,
-`SPEAKER_NAMES` and `PLAYER_OUTPUT_NAME` from `.env` once, so the kiosk
-keeps working. After that, Jukelight ignores them and logs each one still
-set: change them in the admin app. Keep `.env` until you're happy with the
+`SPEAKER_NAMES`, `PLAYER_OUTPUT_NAME`, `MA_URL` and `MA_TOKEN` from `.env`
+once, so the kiosk keeps working. The token is stored encrypted. An
+install that already has the admin app imports only `MA_URL` and
+`MA_TOKEN`, once. After that, Jukelight ignores them all and logs each one
+still set: change them in the admin app. Keep `.env` until you're happy with the
 new version, so you can go back (see
 [docs/reference-setup.md](docs/reference-setup.md)).
 
@@ -94,8 +97,7 @@ These stay in `.env` (see `.env.example`), read at every start:
 | `LOG_LEVEL` | `info` | `trace`, `debug`, `info`, `warn` or `error` |
 | `DATA_DIR` | `/data` | The folder with the settings database; `docker-compose.yml` keeps it in the `jukelight-data` volume |
 | `JUKELIGHT_DEVICE` | | `fake:<scenario>` runs without a player (see below); the stored player stays as it is |
-| `MA_URL` | | Music Assistant's address, e.g. `http://192.168.1.50:8095` |
-| `MA_TOKEN` | | A long-lived Music Assistant token; needed with `MA_URL` |
+| `JUKELIGHT_SECRET_KEY` | | The key that encrypts stored tokens: 32 bytes in base64 (`openssl rand -base64 32`). Without it, Jukelight creates `secret.key` in the data folder (see below) |
 | `BRAND_ASSETS_DIR` | `/brand-assets` | The folder with your brand logos; `docker-compose.yml` mounts `./brand-assets` there (see below) |
 
 `.env` is git-ignored. Never commit it.
@@ -103,14 +105,31 @@ These stay in `.env` (see `.env.example`), read at every start:
 ### Music Assistant
 
 When Music Assistant plays to your player, the player only sees one long
-stream. With `MA_URL` and `MA_TOKEN` set, Jukelight asks Music Assistant
-what is playing and shows the track, the queue, the source quality and the
-album colours. Set both or neither: without them, Music Assistant streams
-show as "Stream".
+stream. Once Music Assistant is connected, Jukelight asks it what is
+playing and shows the track, the queue, the source quality and the album
+colours. Without it, Music Assistant streams show as "Stream".
 
-Create the token in Music Assistant under your user's profile, as a
-long-lived token. Use a dedicated Music Assistant user without admin
-rights: Jukelight only reads.
+Connect it in the admin app: in the wizard's last step, or under Settings,
+Music Assistant. Choose a server found on the network, or type its address
+(for example `http://192.168.1.50:8095`). Then log in with a Music
+Assistant username and password: Jukelight uses them once to create its
+own long-lived token named "Jukelight", and never stores the password.
+You can paste a token you created yourself instead. The admin app only
+ever shows whether a token is set.
+
+Use a dedicated Music Assistant user with the role **user**, not admin:
+Jukelight only reads. Connecting again creates a new "Jukelight" token; the
+old one stays listed in Music Assistant, under that user's profile, where
+you can remove it.
+
+**The secret key.** Jukelight stores the token encrypted (AES-256-GCM). The
+key is kept outside the database: in `JUKELIGHT_SECRET_KEY`, or else in
+`secret.key`, which Jukelight creates in the data folder on its first
+start, readable only by its owner. The database alone never reveals the
+token, but the volume holds both files; set `JUKELIGHT_SECRET_KEY` (for
+example from a Docker secret) to keep them apart. If the key changes or is
+lost, Jukelight keeps running without Music Assistant, and the admin app
+asks you to connect again.
 
 When Music Assistant plays to a group of speakers, it sends to the player
 over AirPlay or Sendspin. Jukelight then asks Music Assistant whether the

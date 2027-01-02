@@ -42,6 +42,24 @@ export interface ProbedPlayer {
   model: string | null
 }
 
+/** Whether a Music Assistant token is stored; never the token itself. */
+export type TokenState = 'set' | 'not-set' | 'unreadable'
+
+export interface MusicAssistantStatus {
+  address: string | null
+  token: TokenState
+}
+
+export interface FoundServer {
+  name: string
+  address: string
+}
+
+/** Connecting: log in once, or paste a token. */
+export type MusicAssistantConnect =
+  | { address: string; username: string; password: string }
+  | { address: string; token: string }
+
 export interface FieldError {
   field: string
   message: string
@@ -127,4 +145,12 @@ export const api = {
     (await request<{ players: FoundPlayer[] }>('GET', '/api/v1/admin/players')).players,
   testPlayer: (host: string, port: number) =>
     request<ProbedPlayer>('POST', '/api/v1/admin/players/test', { host, port }),
+  musicAssistant: () => request<MusicAssistantStatus>('GET', '/api/v1/admin/music-assistant'),
+  musicAssistantServers: async () =>
+    (await request<{ servers: FoundServer[] }>('GET', '/api/v1/admin/music-assistant/servers'))
+      .servers,
+  connectMusicAssistant: (connect: MusicAssistantConnect) =>
+    request<MusicAssistantStatus>('POST', '/api/v1/admin/music-assistant', connect),
+  disconnectMusicAssistant: () =>
+    request<MusicAssistantStatus>('DELETE', '/api/v1/admin/music-assistant', {}),
 }
