@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use jukelight_domain::{Refused, Settings, SettingsChange};
 use tokio::sync::watch;
 
-use crate::{SettingsRepository, StorageError};
+use crate::{Secret, SecretName, SettingsRepository, SettingsWithSecret, StorageError};
 
 /// Keeps the settings: loads them at start, stores each change, then
 /// publishes it to everyone who follows them.
@@ -65,6 +65,22 @@ impl SettingsService {
 
     /// Applies `change`, stores the result, then publishes it. A refused
     /// change or a failed save changes nothing.
+    /// Like [`Self::change`], but saves through `store` together with a
+    /// secret, in one write.
+    pub fn change_with_secret(
+        &self,
+        change: SettingsChange,
+        store: &dyn SettingsWithSecret,
+        name: SecretName,
+        secret: Option<&Secret>,
+    ) -> Result<Settings, ChangeError> {
+        let _changing = self.changing.lock().unwrap_or_else(PoisonError::into_inner);
+        let next = self.current.borrow().change(change)?;
+        store.save_with_secret(&next, name, secret)?;
+        self.current.send_replace(next.clone());
+        Ok(next)
+    }
+
     pub fn change(&self, change: SettingsChange) -> Result<Settings, ChangeError> {
         let _changing = self.changing.lock().unwrap_or_else(PoisonError::into_inner);
         let next = self.current.borrow().change(change)?;

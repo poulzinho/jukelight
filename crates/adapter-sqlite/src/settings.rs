@@ -7,8 +7,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Database, storage};
 
-/// The version of the stored document's shape.
-const DOCUMENT_VERSION: u32 = 1;
+/// The version of the stored document's shape. Version 2 added
+/// `musicAssistant`; a version 1 document still loads, without it.
+const DOCUMENT_VERSION: u32 = 2;
+const BEFORE_MUSIC_ASSISTANT: u32 = 1;
 
 /// The stored shape of the settings. Loading checks it through the domain,
 /// so a damaged document is an error, never invalid settings.
@@ -20,6 +22,9 @@ struct Document {
     input_limit_minutes: u64,
     speaker_names: BTreeMap<String, String>,
     output_speaker: Option<String>,
+    /// Missing in version 1.
+    #[serde(default)]
+    music_assistant: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -43,7 +48,7 @@ impl SettingsRepository for Database {
         let Some((version, document)) = row else {
             return Ok(None);
         };
-        if version != DOCUMENT_VERSION {
+        if version != DOCUMENT_VERSION && version != BEFORE_MUSIC_ASSISTANT {
             return Err(StorageError(format!(
                 "the stored settings have version {version}; this Jukelight reads version {DOCUMENT_VERSION}"
             )));
@@ -57,6 +62,7 @@ impl SettingsRepository for Database {
                 input_limit_minutes: Some(document.input_limit_minutes),
                 speaker_names: Some(document.speaker_names),
                 output_speaker: Some(document.output_speaker),
+                music_assistant: Some(document.music_assistant),
             })
             .map(Some)
             // The reasons name no value, so the error may be logged.
@@ -64,24 +70,46 @@ impl SettingsRepository for Database {
     }
 
     fn save(&self, settings: &Settings) -> Result<(), StorageError> {
-        let document = Document {
-            player: settings.player().map(|player| Player {
-                host: player.host().to_owned(),
-                port: player.port(),
-            }),
-            grace_minutes: settings.grace().as_secs() / 60,
-            input_limit_minutes: settings.input_limit().as_secs() / 60,
-            speaker_names: settings.speaker_names().clone(),
-            output_speaker: settings.output_speaker().map(str::to_owned),
-        };
-        let json = serde_json::to_string(&document).map_err(storage)?;
-        self.connection()
+        write_settings(&self.connection(), settings)
+    }
+
+    fn stored_before_music_assistant(&self) -> Result<bool, StorageError> {
+        let version: Option<u32> = self
+            .connection()
+            .query_row("SELECT version FROM settings WHERE id = 1", [], |row| {
+                row.get(0)
+            })
+            .optional()
+            .map_err(storage)?;
+        Ok(version == Some(BEFORE_MUSIC_ASSISTANT))
+    }
+}
+
+/// Writes the settings document, on its own or inside a transaction.
+pub(crate) fn write_settings(
+    connection: &rusqlite::Connection,
+    settings: &Settings,
+) -> Result<(), StorageError> {
+    let document = Document {
+        player: settings.player().map(|player| Player {
+            host: player.host().to_owned(),
+            port: player.port(),
+        }),
+        grace_minutes: settings.grace().as_secs() / 60,
+        input_limit_minutes: settings.input_limit().as_secs() / 60,
+        speaker_names: settings.speaker_names().clone(),
+        output_speaker: settings.output_speaker().map(str::to_owned),
+        music_assistant: settings
+            .music_assistant()
+            .map(|address| address.as_str().to_owned()),
+    };
+    let json = serde_json::to_string(&document).map_err(storage)?;
+    connection
             .execute(
                 "INSERT INTO settings (id, version, document) VALUES (1, ?1, ?2) \
                  ON CONFLICT (id) DO UPDATE SET version = excluded.version, document = excluded.document",
                 params![DOCUMENT_VERSION, json],
             )
             .map_err(storage)?;
-        Ok(())
-    }
+    Ok(())
 }

@@ -113,7 +113,12 @@ async fn new_player_address() {
     .unwrap()
     .service;
 
-    let supervised = supervise(service.subscribe(), None, Arc::new(SystemClock));
+    let supervised = supervise(
+        service.subscribe(),
+        watch::channel(None).1,
+        None,
+        Arc::new(SystemClock),
+    );
     let monitor = PlayerMonitor::new(Vec::new());
     let mut published = monitor.handle().subscribe_published();
     tokio::spawn(monitor.run_with(supervised.devices, supervised.names));
@@ -146,7 +151,12 @@ async fn other_changes_keep_the_device() {
     })
     .unwrap()
     .service;
-    let mut supervised = supervise(service.subscribe(), None, Arc::new(SystemClock));
+    let mut supervised = supervise(
+        service.subscribe(),
+        watch::channel(None).1,
+        None,
+        Arc::new(SystemClock),
+    );
     supervised.devices.borrow_and_update();
     supervised.policies.borrow_and_update();
 
@@ -168,7 +178,12 @@ async fn no_player_waits_for_setup() {
     let service = SettingsService::open(Arc::new(InMemorySettings::default()), Settings::default)
         .unwrap()
         .service;
-    let supervised = supervise(service.subscribe(), None, Arc::new(SystemClock));
+    let supervised = supervise(
+        service.subscribe(),
+        watch::channel(None).1,
+        None,
+        Arc::new(SystemClock),
+    );
     assert!(supervised.devices.borrow().is_none());
     assert!(supervised.policies.borrow().is_waiting_for_setup());
 }

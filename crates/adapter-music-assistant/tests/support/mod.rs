@@ -115,12 +115,11 @@ impl TestServer {
 
     pub fn provider(&self, token: &str, timing: Timing) -> Arc<MusicAssistantProvider> {
         let config = MusicAssistantConfig {
-            url: self.url.clone(),
+            url: jukelight_domain::MusicAssistantAddress::new(&self.url).unwrap(),
             token: Token::new(token),
         };
         let provider = Arc::new(
             MusicAssistantProvider::new(&config, Arc::new(FixedClock::at(now().as_millis())))
-                .unwrap()
                 .with_timing(timing),
         );
         tokio::spawn(provider.run());

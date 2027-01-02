@@ -3,8 +3,8 @@
 
 pub mod contract;
 
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use futures::stream::BoxStream;
 use futures::{StreamExt, stream};
@@ -14,8 +14,9 @@ use tokio::sync::{mpsc, watch};
 use std::collections::HashMap;
 
 use crate::{
-    AdminAccount, AdminRepository, AdminSession, Clock, DeviceMonitor, NewSession, SessionProvider,
-    SettingsRepository, StorageError,
+    AdminAccount, AdminRepository, AdminSession, Clock, DeviceMonitor, NewSession, Secret,
+    SecretName, SecretStore, SecretValue, SessionProvider, SettingsRepository, SettingsWithSecret,
+    StorageError,
 };
 
 /// A provider whose claim and content are set by the test. Setting the
@@ -183,9 +184,20 @@ impl Clock for FixedClock {
 pub struct InMemorySettings {
     stored: Mutex<Option<Settings>>,
     fail_saves: AtomicBool,
+    before_music_assistant: AtomicBool,
 }
 
 impl InMemorySettings {
+    /// Settings as a version without the stored Music Assistant connection
+    /// left them: they load, and the next save marks them as current.
+    pub fn stored_by_an_older_version(settings: Settings) -> Self {
+        Self {
+            stored: Mutex::new(Some(settings)),
+            fail_saves: AtomicBool::new(false),
+            before_music_assistant: AtomicBool::new(true),
+        }
+    }
+
     /// Makes every save fail (or succeed again), as a full disk would.
     pub fn fail_saves(&self, fail: bool) {
         self.fail_saves.store(fail, Ordering::Relaxed);
@@ -202,7 +214,87 @@ impl SettingsRepository for InMemorySettings {
             return Err(StorageError("the disk is full".into()));
         }
         *lock(&self.stored) = Some(settings.clone());
+        self.before_music_assistant.store(false, Ordering::Relaxed);
         Ok(())
+    }
+
+    fn stored_before_music_assistant(&self) -> Result<bool, StorageError> {
+        Ok(self.before_music_assistant.load(Ordering::Relaxed))
+    }
+}
+
+/// Secrets kept in memory, in plain text: for tests only. A secret can be
+/// made unreadable, as a changed key would.
+#[derive(Default)]
+pub struct InMemorySecrets {
+    /// `None`: stored but unreadable.
+    stored: Mutex<HashMap<SecretName, Option<Secret>>>,
+}
+
+impl InMemorySecrets {
+    /// Makes a stored secret unreadable until it is stored again.
+    pub fn make_unreadable(&self, name: SecretName) {
+        lock(&self.stored).insert(name, None);
+    }
+}
+
+impl SecretStore for InMemorySecrets {
+    fn get(&self, name: SecretName) -> Result<SecretValue, StorageError> {
+        Ok(match lock(&self.stored).get(&name) {
+            None => SecretValue::NotSet,
+            Some(None) => SecretValue::Unreadable,
+            Some(Some(secret)) => SecretValue::Set(secret.clone()),
+        })
+    }
+
+    fn put(&self, name: SecretName, secret: &Secret) -> Result<(), StorageError> {
+        lock(&self.stored).insert(name, Some(secret.clone()));
+        Ok(())
+    }
+
+    fn remove(&self, name: SecretName) -> Result<(), StorageError> {
+        lock(&self.stored).remove(&name);
+        Ok(())
+    }
+}
+
+/// Saves into an in-memory settings repository and secret store together;
+/// saves can be made to fail, leaving both as they were.
+pub struct InMemorySettingsWithSecret {
+    settings: Arc<InMemorySettings>,
+    secrets: Arc<InMemorySecrets>,
+    fail_saves: AtomicBool,
+}
+
+impl InMemorySettingsWithSecret {
+    pub fn new(settings: Arc<InMemorySettings>, secrets: Arc<InMemorySecrets>) -> Self {
+        Self {
+            settings,
+            secrets,
+            fail_saves: AtomicBool::new(false),
+        }
+    }
+
+    pub fn fail_saves(&self, fail: bool) {
+        self.fail_saves.store(fail, Ordering::Relaxed);
+    }
+}
+
+impl SettingsWithSecret for InMemorySettingsWithSecret {
+    fn save_with_secret(
+        &self,
+        settings: &Settings,
+        name: SecretName,
+        secret: Option<&Secret>,
+    ) -> Result<(), StorageError> {
+        if self.fail_saves.load(Ordering::Relaxed) {
+            return Err(StorageError("the disk is full".into()));
+        }
+        self.settings.save(settings)?;
+        match secret {
+            Some(secret) => self.secrets.put(name, secret),
+            None => self.secrets.remove(name),
+        }
     }
 }
 

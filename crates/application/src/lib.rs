@@ -5,6 +5,7 @@ mod admin;
 mod arbiter;
 mod display;
 mod monitor;
+mod music_assistant;
 mod names;
 mod ports;
 mod settings;
@@ -15,12 +16,14 @@ pub use admin::{
 };
 pub use arbiter::arbitrate;
 pub use display::{DisplayController, DisplayHandle};
-pub use monitor::{DeviceSlot, PlayerHandle, PlayerMonitor};
+pub use monitor::{DeviceSlot, PlayerHandle, PlayerMonitor, ProviderSlot};
+pub use music_assistant::{Connection, ConnectionStatus, MusicAssistantConnection, TokenState};
 pub use names::SpeakerNames;
 pub use ports::{
     AdminAccount, AdminRepository, AdminSession, ArtworkError, ArtworkId, ArtworkSize,
     ArtworkSource, BrandLogos, Clock, DeviceMonitor, FoundPlayer, Image, NewSession,
-    PlayerDiscovery, PlayerProbe, ProbeError, ProbedPlayer, SessionProvider, SettingsRepository,
-    StorageError, SystemClock,
+    PlayerDiscovery, PlayerProbe, ProbeError, ProbedPlayer, Secret, SecretName, SecretStore,
+    SecretValue, SessionProvider, SettingsRepository, SettingsWithSecret, StorageError,
+    SystemClock,
 };
 pub use settings::{ChangeError, Opened, SettingsService};

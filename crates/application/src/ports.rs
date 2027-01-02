@@ -141,6 +141,89 @@ pub trait SettingsRepository: Send + Sync + 'static {
 
     /// Replaces the stored settings, all at once.
     fn save(&self, settings: &Settings) -> Result<(), StorageError>;
+
+    /// Whether the stored settings were saved by a version without the
+    /// stored Music Assistant connection, so `MA_URL` and `MA_TOKEN` still
+    /// need their one-time import. False before the first save, and after
+    /// any save by this version.
+    fn stored_before_music_assistant(&self) -> Result<bool, StorageError>;
+}
+
+/// A secret Jukelight sends to another service, such as a token. It never
+/// prints itself, and its memory is cleared when it is dropped.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Secret(zeroize::Zeroizing<String>);
+
+impl Secret {
+    pub fn new(value: impl Into<String>) -> Self {
+        Self(zeroize::Zeroizing::new(value.into()))
+    }
+
+    /// The value, to send it where it belongs. Never log it.
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("[redacted]")
+    }
+}
+
+/// The secrets Jukelight keeps. Each is stored under its key and bound to
+/// it, so a value can't be read under another name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SecretName {
+    MusicAssistantToken,
+}
+
+impl SecretName {
+    /// The stored key, never changed once released.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::MusicAssistantToken => "music-assistant/token",
+        }
+    }
+
+    /// The secret's name in log lines and messages.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::MusicAssistantToken => "Music Assistant token",
+        }
+    }
+}
+
+/// What reading a secret found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SecretValue {
+    Set(Secret),
+    NotSet,
+    /// Stored, but it can't be decrypted: another key, or a damaged value.
+    Unreadable,
+}
+
+/// Where secrets are kept, encrypted, between starts.
+pub trait SecretStore: Send + Sync + 'static {
+    fn get(&self, name: SecretName) -> Result<SecretValue, StorageError>;
+
+    /// Stores `secret` under `name`, replacing any value.
+    fn put(&self, name: SecretName, secret: &Secret) -> Result<(), StorageError>;
+
+    /// Removes the secret; removing one that isn't set is fine.
+    fn remove(&self, name: SecretName) -> Result<(), StorageError>;
+}
+
+/// Stores the settings and one secret together, all or nothing, so a
+/// connection's address and token never part.
+pub trait SettingsWithSecret: Send + Sync + 'static {
+    /// Saves `settings` and sets the secret (`None` removes it).
+    fn save_with_secret(
+        &self,
+        settings: &Settings,
+        name: SecretName,
+        secret: Option<&Secret>,
+    ) -> Result<(), StorageError>;
 }
 
 /// The one admin: the username and the password's hash, never the password.

@@ -7,14 +7,16 @@ use std::time::Duration;
 use futures::StreamExt;
 use futures::stream::{self, BoxStream};
 use jukelight_application::{Clock, SessionProvider};
-use jukelight_domain::{Brand, Content, DeviceSnapshot, Origin, PlaybackState};
+use jukelight_domain::{
+    Brand, Content, DeviceSnapshot, MusicAssistantAddress, Origin, PlaybackState,
+};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use tokio::sync::watch;
 use tokio::time::Instant;
 
 use crate::api;
-use crate::claim::{ClaimRule, UrlError, http_url};
+use crate::claim::ClaimRule;
 use crate::mapping::{self, Responses, UP_NEXT};
 
 const LABEL: &str = "Music Assistant";
@@ -38,8 +40,8 @@ impl fmt::Debug for Token {
 /// Where Music Assistant is and how to authenticate.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MusicAssistantConfig {
-    /// Base URL of Music Assistant, e.g. `http://192.168.1.50:8095`.
-    pub url: String,
+    /// Where Music Assistant answers, e.g. `http://192.168.1.50:8095`.
+    pub url: MusicAssistantAddress,
     pub token: Token,
 }
 
@@ -157,13 +159,10 @@ struct Cache {
 }
 
 impl MusicAssistantProvider {
-    pub fn new(config: &MusicAssistantConfig, clock: Arc<dyn Clock>) -> Result<Self, UrlError> {
-        let rule = ClaimRule::new(&config.url)?;
-        let base_url = http_url(&config.url)?
-            .as_str()
-            .trim_end_matches('/')
-            .to_owned();
-        Ok(Self {
+    pub fn new(config: &MusicAssistantConfig, clock: Arc<dyn Clock>) -> Self {
+        let rule = ClaimRule::new(&config.url);
+        let base_url = config.url.as_str().to_owned();
+        Self {
             inner: Arc::new(Inner {
                 rule,
                 base_url,
@@ -179,7 +178,7 @@ impl MusicAssistantProvider {
                 epoch: std::sync::Mutex::new(0),
                 group: std::sync::Mutex::new(None),
             }),
-        })
+        }
     }
 
     /// Replaces the timing; only before `run()` is called.

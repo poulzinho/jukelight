@@ -22,7 +22,11 @@ const SETTLE: Duration = Duration::from_secs(2);
 /// the freshest position), `published` only when something changed beyond
 /// normal progress, which is what live clients need.
 pub struct PlayerMonitor {
-    providers: Vec<Arc<dyn SessionProvider>>,
+    /// Providers for the monitor's whole life, such as the fake player's.
+    fixed: Vec<Arc<dyn SessionProvider>>,
+    /// The replaceable provider (Music Assistant), from the slot channel.
+    slot: Mutex<ProviderSlot>,
+    slot_changes: Option<watch::Receiver<ProviderSlot>>,
     names: Mutex<SpeakerNames>,
     /// The last device report, to rebuild from when a provider updates.
     last_device: Mutex<Option<DeviceSnapshot>>,
@@ -40,6 +44,11 @@ pub struct PlayerMonitor {
 /// The device to follow, or none while no player is set. Each new value
 /// replaces the device followed before.
 pub type DeviceSlot = Option<Arc<dyn DeviceMonitor>>;
+
+/// The replaceable session provider, or none. Each new value replaces the
+/// provider before it: its content no longer shows, and its updates are no
+/// longer listened to.
+pub type ProviderSlot = Option<Arc<dyn SessionProvider>>;
 
 /// Read access to a running monitor, for the HTTP layer and other consumers.
 #[derive(Clone)]
@@ -61,7 +70,9 @@ impl PlayerMonitor {
         let (published, _) = watch::channel(initial);
         let (events, _) = broadcast::channel(EVENT_CAPACITY);
         Self {
-            providers,
+            fixed: providers,
+            slot: Mutex::new(None),
+            slot_changes: None,
             names: Mutex::new(names),
             last_device: Mutex::new(None),
             current,
@@ -71,6 +82,51 @@ impl PlayerMonitor {
             deadline: watch::channel(None).0,
             held_back: AtomicBool::new(false),
         }
+    }
+
+    /// Also follows the provider in `slots`, replacing it as it changes.
+    #[must_use]
+    pub fn with_provider_slot(mut self, mut slots: watch::Receiver<ProviderSlot>) -> Self {
+        let first = slots.borrow_and_update().clone();
+        self.slot = Mutex::new(first);
+        self.slot_changes = Some(slots);
+        self
+    }
+
+    /// Every provider now: the fixed ones, then the one in the slot.
+    fn providers(&self) -> Vec<Arc<dyn SessionProvider>> {
+        let mut providers = self.fixed.clone();
+        providers.extend(
+            self.slot
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone(),
+        );
+        providers
+    }
+
+    /// Puts `next` in the slot and returns the updates of every provider
+    /// now, then tells the new provider about the device and rebuilds
+    /// without the provider it replaces. Listening comes first, so a change
+    /// right after the rebuild still wakes the monitor.
+    fn replace_provider(&self, next: &ProviderSlot) -> stream::SelectAll<BoxStream<'static, ()>> {
+        (*self.slot.lock().unwrap_or_else(PoisonError::into_inner)).clone_from(next);
+        let updates = self.updates();
+        if let Some(provider) = next
+            && let Some(device) = self
+                .last_device
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .as_ref()
+        {
+            provider.follow(device);
+        }
+        self.refresh();
+        updates
+    }
+
+    fn updates(&self) -> stream::SelectAll<BoxStream<'static, ()>> {
+        stream::select_all(self.providers().iter().map(|p| p.updates()))
     }
 
     pub fn handle(&self) -> PlayerHandle {
@@ -84,7 +140,7 @@ impl PlayerMonitor {
     /// Processes one device snapshot: providers are told about it first, then
     /// the player snapshot is rebuilt.
     pub fn apply(&self, device: &DeviceSnapshot) {
-        for provider in &self.providers {
+        for provider in &self.providers() {
             provider.follow(device);
         }
         *self
@@ -113,7 +169,7 @@ impl PlayerMonitor {
             .names
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .apply(arbitrate(device, &self.providers));
+            .apply(arbitrate(device, &self.providers()));
         self.publish(next, settling);
     }
 
@@ -142,7 +198,7 @@ impl PlayerMonitor {
     /// origin: for at most `SETTLE`, after which it is rebuilt anyway.
     fn waits_for_settling(&self, device: &DeviceSnapshot) -> bool {
         let settling = self
-            .providers
+            .providers()
             .iter()
             .any(|provider| provider.settling(device));
         let mut since = self
@@ -188,7 +244,7 @@ impl PlayerMonitor {
     }
 
     async fn follow(
-        self,
+        mut self,
         mut devices: watch::Receiver<DeviceSlot>,
         mut names: watch::Receiver<SpeakerNames>,
         end_with_the_device: bool,
@@ -198,7 +254,8 @@ impl PlayerMonitor {
             names.borrow_and_update().clone();
         let mut names_open = true;
         let mut devices_open = true;
-        let mut updates = stream::select_all(self.providers.iter().map(|p| p.updates()));
+        let mut updates = self.updates();
+        let mut slots = self.slot_changes.take();
         let mut deadline = self.deadline.subscribe();
         loop {
             let wake = *deadline.borrow_and_update();
@@ -234,6 +291,19 @@ impl PlayerMonitor {
                         }
                     }
                 },
+                changed = async {
+                    match slots.as_mut() {
+                        Some(slots) => slots.changed().await,
+                        None => std::future::pending().await,
+                    }
+                } => match (changed, slots.as_mut()) {
+                    (Ok(()), Some(slots)) => {
+                        let next = slots.borrow_and_update().clone();
+                        updates = self.replace_provider(&next);
+                    }
+                    // The slot's sender is gone: keep the provider there is.
+                    _ => slots = None,
+                },
                 Some(()) = updates.next() => self.refresh(),
                 // A settling provider ran out of time: show what is known.
                 () = async {
@@ -266,7 +336,7 @@ impl PlayerMonitor {
     /// After a switch: nothing known about the new player yet, and nothing
     /// of the old one may show.
     fn forget_device(&self) {
-        for provider in &self.providers {
+        for provider in &self.providers() {
             provider.reset();
         }
         *self

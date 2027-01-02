@@ -24,7 +24,7 @@ pub use quality::{
     signal_class,
 };
 pub use settings::{
-    DEFAULT_PLAYER_PORT, MAX_MINUTES, MAX_NAME_CHARS, MAX_SPEAKER_NAMES, PlayerAddress, Refused,
-    RefusedField, SettingField, Settings, SettingsChange,
+    DEFAULT_PLAYER_PORT, MAX_MINUTES, MAX_NAME_CHARS, MAX_SPEAKER_NAMES, MusicAssistantAddress,
+    PlayerAddress, Refused, RefusedField, SettingField, Settings, SettingsChange,
 };
 pub use time::Timestamp;

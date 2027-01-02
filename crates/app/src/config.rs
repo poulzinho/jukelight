@@ -14,8 +14,11 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use jukelight_adapter_fake::SCENARIOS;
-use jukelight_adapter_music_assistant::{ClaimRule, MusicAssistantConfig, Token};
-use jukelight_domain::{DEFAULT_PLAYER_PORT, MAX_MINUTES, Settings, SettingsChange};
+use jukelight_adapter_sqlite::SecretKey;
+use jukelight_application::Secret;
+use jukelight_domain::{
+    DEFAULT_PLAYER_PORT, MAX_MINUTES, MusicAssistantAddress, Settings, SettingsChange,
+};
 
 const LOG_LEVELS: [&str; 5] = ["trace", "debug", "info", "warn", "error"];
 /// Where the container finds the user's logos (`./brand-assets`, mounted).
@@ -24,14 +27,20 @@ const DEFAULT_BRAND_ASSETS: &str = "/brand-assets";
 const DEFAULT_DATA_DIR: &str = "/data";
 
 /// The seed variables, each with the setting the admin app now changes.
-pub const SEED_VARIABLES: [(&str, &str); 6] = [
+pub const SEED_VARIABLES: [(&str, &str); 8] = [
     ("BLUOS_HOST", "the player"),
     ("BLUOS_PORT", "the player"),
     ("DISPLAY_GRACE_MINUTES", "the grace period"),
     ("INPUT_DISPLAY_MINUTES", "the audio input limit"),
     ("SPEAKER_NAMES", "the speaker names"),
     ("PLAYER_OUTPUT_NAME", "the output speaker"),
+    ("MA_URL", "Music Assistant"),
+    ("MA_TOKEN", "Music Assistant"),
 ];
+
+/// The variables imported only together, also into settings stored by a
+/// version without the stored Music Assistant connection.
+pub const MUSIC_ASSISTANT_VARIABLES: [&str; 2] = ["MA_URL", "MA_TOKEN"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
@@ -42,8 +51,8 @@ pub struct Config {
     pub log_level: String,
     /// The folder with the database (`DATA_DIR`).
     pub data_dir: PathBuf,
-    /// `None`: Music Assistant streams show as plain streams.
-    pub music_assistant: Option<MusicAssistantConfig>,
+    /// `JUKELIGHT_SECRET_KEY`; without it, the key file in the data folder.
+    pub secret_key: Option<SecretKey>,
     /// The folder with the user's brand logos; without it, no logos.
     pub brand_assets: PathBuf,
     /// The settings to store on the first start.
@@ -58,14 +67,20 @@ pub struct Seed {
     pub warnings: Vec<String>,
     /// The seed variables that are set, to say they're ignored later.
     pub set: Vec<&'static str>,
+    /// `MA_URL` and `MA_TOKEN`, when both are set and valid. The token is
+    /// stored encrypted at the import, never as a setting.
+    pub music_assistant: Option<(MusicAssistantAddress, Secret)>,
+    /// Why `MA_URL` and `MA_TOKEN` can't be imported, by name only.
+    pub music_assistant_warning: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
-    #[error("{set} is set but {missing} is not; set both or neither")]
-    Incomplete {
-        set: &'static str,
-        missing: &'static str,
+    /// For values that must never be printed, such as a key.
+    #[error("{key} is invalid: {reason}")]
+    Unusable {
+        key: &'static str,
+        reason: &'static str,
     },
     #[error("{key}={value:?} is invalid: {reason}")]
     Invalid {
@@ -121,7 +136,9 @@ impl Config {
             http_port: port("HTTP_PORT", get("HTTP_PORT"), 8080)?,
             log_level,
             data_dir: PathBuf::from(get("DATA_DIR").unwrap_or_else(|| DEFAULT_DATA_DIR.into())),
-            music_assistant: music_assistant(get("MA_URL"), get("MA_TOKEN"))?,
+            secret_key: get("JUKELIGHT_SECRET_KEY")
+                .map(|value| secret_key(&value))
+                .transpose()?,
             brand_assets: PathBuf::from(
                 get("BRAND_ASSETS_DIR").unwrap_or_else(|| DEFAULT_BRAND_ASSETS.into()),
             ),
@@ -142,6 +159,8 @@ impl Seed {
                 .map(|(key, _)| *key)
                 .filter(|key| get(key).is_some())
                 .collect(),
+            music_assistant: None,
+            music_assistant_warning: None,
         };
 
         // Checked on its own, so an invalid port warns even without a host.
@@ -194,6 +213,19 @@ impl Seed {
                 )),
             }
         }
+        match (get("MA_URL"), get("MA_TOKEN")) {
+            (None, None) => {}
+            (Some(url), Some(token)) if MusicAssistantAddress::new(&url).is_ok() => {
+                seed.music_assistant = MusicAssistantAddress::new(&url)
+                    .ok()
+                    .map(|address| (address, Secret::new(token.trim())));
+            }
+            _ => {
+                seed.music_assistant_warning = Some(
+                    "MA_URL and MA_TOKEN are not imported: set both, with MA_URL an http:// or https:// address; or connect Music Assistant in the admin app".into(),
+                );
+            }
+        }
         if let Some(name) = get("PLAYER_OUTPUT_NAME") {
             seed.apply(
                 "PLAYER_OUTPUT_NAME",
@@ -233,30 +265,20 @@ fn speaker_names(value: &str) -> Result<BTreeMap<String, String>, String> {
         .map_err(|error| format!("line {}, column {}", error.line(), error.column()))
 }
 
-/// Both or neither. The token never appears in an error message.
-fn music_assistant(
-    url: Option<String>,
-    token: Option<String>,
-) -> Result<Option<MusicAssistantConfig>, ConfigError> {
-    match (url, token) {
-        (None, None) => Ok(None),
-        (Some(_), None) => Err(ConfigError::Incomplete {
-            set: "MA_URL",
-            missing: "MA_TOKEN",
-        }),
-        (None, Some(_)) => Err(ConfigError::Incomplete {
-            set: "MA_TOKEN",
-            missing: "MA_URL",
-        }),
-        (Some(url), Some(token)) => {
-            let url = url.trim().to_owned();
-            ClaimRule::new(&url).map_err(|error| invalid("MA_URL", &url, error.to_string()))?;
-            Ok(Some(MusicAssistantConfig {
-                url,
-                token: Token::new(token.trim()),
-            }))
-        }
-    }
+/// 32 bytes in standard base64. The error never holds the value.
+fn secret_key(value: &str) -> Result<SecretKey, ConfigError> {
+    use base64::Engine as _;
+    let unusable = || ConfigError::Unusable {
+        key: "JUKELIGHT_SECRET_KEY",
+        reason: "expected 32 bytes in base64 (for example from `openssl rand -base64 32`)",
+    };
+    let bytes = zeroize::Zeroizing::new(
+        base64::engine::general_purpose::STANDARD
+            .decode(value.trim())
+            .map_err(|_| unusable())?,
+    );
+    let bytes: [u8; 32] = bytes.as_slice().try_into().map_err(|_| unusable())?;
+    Ok(SecretKey::from_bytes(bytes))
 }
 
 fn port(key: &'static str, value: Option<String>, default: u16) -> Result<u16, ConfigError> {

@@ -43,11 +43,17 @@ reviews:
         The domain has no IO dependencies: no network, file system, clock
         or database access, and no adapter crates. Use the domain language
         (Device, Session, Snapshot, Position, Queue, Display decision, Grace
-        period); no vendor terms.
+        period); no vendor terms. Exception (DEV-67, design decision 4):
+        Music Assistant may be named as the product the admin connects
+        (`MusicAssistantAddress`, `Settings::music_assistant`), never by its
+        API's field names.
     - path: "crates/application/**"
       instructions: |
         Application code depends only on the domain and its own ports. Vendor
         terms (BluOS, Music Assistant field names) must not appear here.
+        Exception (DEV-67, design decision 4): Music Assistant may be named as
+        the product the admin connects (`MusicAssistantConnection`,
+        `SecretName::MusicAssistantToken`).
     - path: "crates/adapter-*/**"
       instructions: |
         Adapters are anti-corruption layers: vendor terms and field names stop
