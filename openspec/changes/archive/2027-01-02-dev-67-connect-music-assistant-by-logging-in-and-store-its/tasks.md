@@ -62,4 +62,4 @@
 - [x] 3.10 CodeRabbit on #72: task 3.3 has one long sentence about both fakes. Give each fake and what its test shows a sentence of its own.
 - [x] 3.11 CodeRabbit on #72: a connect that succeeded after the address was edited was dropped, so the settings section kept showing the old connection until a reload. Pass every stored connection on to the section, and drop only the stale form's messages and navigation. Test: an edit during a connect, then the section shows what was stored.
 - [x] 3.12 CodeRabbit on #72: a cancelled form's connect could still close a newly opened form. Invalidate the form's attempts when it closes. Test: cancel during a connect, open the form again, and it stays open with its input when the old connect answers.
-- [ ] 3.6 Verify the layer (as 1.10). Open the pull request and check that CI passes.
+- [x] 3.6 Verify the layer (as 1.10). Open the pull request and check that CI passes.
